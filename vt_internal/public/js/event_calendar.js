@@ -705,6 +705,163 @@ frappe.provide("frappe.vt");
 		frappe.set_route.__vt_event_name_patched = true;
 	}
 
+	// Dokos 5.61 (Espresso) : prepare_colors ne pose plus le hex en fond.
+	// Hors palette, backgroundColor devient
+	// color-mix(in oklab, hex 35%, var(--surface-base)) — pastel illisible
+	// pour les couleurs employé (Employee.custom_couleur, repli #FFEE00).
+	// On réécrit seulement les propriétés d'affichage FullCalendar, après
+	// prepare_events upstream, et seulement pour le doctype Event.
+	// Le champ `color` (donnée) n'est pas modifié. Pas de setProp : le
+	// correctif eventsSet / vt-cal-hidden ne doit pas être rejoué ici.
+	const DEFAULT_EVENT_COLOR = "#ffee00";
+	const DARK_TEXT = "#1f1f1f";
+	const LIGHT_TEXT = "#ffffff";
+	const BORDER_DARKEN = 0.15;
+
+	function normalizeHex(color) {
+		if (typeof color !== "string") return "";
+		const trimmed = color.trim();
+		if (!trimmed || trimmed.charAt(0) !== "#") return "";
+		let body = trimmed.slice(1);
+		if (/^[0-9a-fA-F]{3}$/.test(body) || /^[0-9a-fA-F]{4}$/.test(body)) {
+			body = body
+				.split("")
+				.map((ch) => ch + ch)
+				.join("");
+		}
+		if (/^[0-9a-fA-F]{8}$/.test(body)) body = body.slice(0, 6);
+		if (!/^[0-9a-fA-F]{6}$/.test(body)) return "";
+		return "#" + body.toLowerCase();
+	}
+
+	function relativeLuminance(color) {
+		const hex = normalizeHex(color);
+		if (!hex) return 0;
+		const channel = (start) => {
+			const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+			return value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+		};
+		return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+	}
+
+	function contrastRatio(a, b) {
+		const hi = Math.max(a, b);
+		const lo = Math.min(a, b);
+		return (hi + 0.05) / (lo + 0.05);
+	}
+
+	function textColorForHex(color) {
+		const hex = normalizeHex(color) || DEFAULT_EVENT_COLOR;
+		const L = relativeLuminance(hex);
+		const onDarkText = contrastRatio(L, relativeLuminance(DARK_TEXT));
+		const onLightText = contrastRatio(L, 1);
+		return onDarkText >= onLightText ? DARK_TEXT : LIGHT_TEXT;
+	}
+
+	function darkenHex(color) {
+		const hex = normalizeHex(color);
+		if (!hex) return "";
+		const factor = 1 - BORDER_DARKEN;
+		const channel = (start) => {
+			const value = Math.round(parseInt(hex.slice(start, start + 2), 16) * factor);
+			const clamped = Math.max(0, Math.min(255, value));
+			return clamped.toString(16).padStart(2, "0");
+		};
+		return "#" + channel(1) + channel(3) + channel(5);
+	}
+
+	function normalizeColorStyle(style) {
+		const raw = String(style || "")
+			.trim()
+			.toLowerCase();
+		if (raw === "border" || raw === "bordure") return "Border";
+		return "Background";
+	}
+
+	function isAllDayEvent(d) {
+		if (typeof cint === "function") {
+			if (cint(d.allDay)) return true;
+		} else if (d.allDay === true || d.allDay === 1 || d.allDay === "1") {
+			return true;
+		}
+		const dateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ""));
+		return Boolean(dateOnly(d.start) && (!d.end || dateOnly(d.end)));
+	}
+
+	function isOutlinedEvent(d, style) {
+		if (!d || typeof d !== "object") return false;
+		const classes = Array.isArray(d.classNames) ? d.classNames : [];
+		if (classes.indexOf("fc-event--tentative") !== -1) return true;
+		const normalized = normalizeColorStyle(style);
+		const views = typeof frappe !== "undefined" && frappe.views ? frappe.views : null;
+		if (views && typeof views.is_outlined_event === "function") {
+			try {
+				return Boolean(views.is_outlined_event(normalized, d));
+			} catch (_e) {
+				/* repli local, même règle que Dokos */
+			}
+		}
+		if (normalized !== "Border") return false;
+		return !isAllDayEvent(d);
+	}
+
+	function resolveEmployeeHex(d) {
+		const candidates = [d && d.color, d && d.extendedProps && d.extendedProps.color];
+		let sawNonHex = false;
+		for (let i = 0; i < candidates.length; i++) {
+			const candidate = candidates[i];
+			if (candidate == null || String(candidate).trim() === "") continue;
+			const hex = normalizeHex(String(candidate));
+			if (hex) return { apply: true, hex: hex };
+			sawNonHex = true;
+		}
+		if (sawNonHex) return { apply: false, hex: "" };
+		return { apply: true, hex: DEFAULT_EVENT_COLOR };
+	}
+
+	function applySolidEventColors(d, style) {
+		if (!d || typeof d !== "object") return d;
+		const resolved = resolveEmployeeHex(d);
+		if (!resolved.apply) return d;
+		const hex = resolved.hex;
+		// Mode Bordure (Calendar View / System Settings) : Dokos ne remplit
+		// que les événements journée entière. Les créneaux horaires restent
+		// en contour, avec le hex employé sur la bordure.
+		if (isOutlinedEvent(d, style)) {
+			d.backgroundColor = "var(--card-bg)";
+			d.borderColor = hex;
+			d.textColor = "var(--ink-gray-9)";
+			if (!Array.isArray(d.classNames)) d.classNames = [];
+			if (d.classNames.indexOf("fc-event--outlined") === -1) {
+				d.classNames.push("fc-event--outlined");
+			}
+			return d;
+		}
+		d.backgroundColor = hex;
+		d.borderColor = darkenHex(hex);
+		d.textColor = textColorForHex(hex);
+		return d;
+	}
+
+	function paintSolidEventElement(info) {
+		// Dokos force `border: none !important` sur les événements remplis.
+		// L'inline sans !important de FullCalendar ne gagne pas : on repose
+		// fond, texte et bordure sur l'élément, sans muter l'EventApi.
+		if (!info || !info.el || !info.el.style || typeof info.el.style.setProperty !== "function") {
+			return;
+		}
+		if (info.el.classList && info.el.classList.contains("fc-event--outlined")) return;
+		const ev = info.event || {};
+		if (!ev.backgroundColor || String(ev.backgroundColor).indexOf("color-mix(") === 0) return;
+		info.el.style.setProperty("background-color", ev.backgroundColor, "important");
+		if (ev.textColor) info.el.style.setProperty("color", ev.textColor, "important");
+		if (ev.borderColor) {
+			info.el.style.setProperty("border-style", "solid", "important");
+			info.el.style.setProperty("border-width", "1px", "important");
+			info.el.style.setProperty("border-color", ev.borderColor, "important");
+		}
+	}
+
 	function patchCalendarClass() {
 		const Calendar = frappe.views && frappe.views.Calendar;
 		if (!Calendar || Calendar.prototype.__vt_emp_patched) {
@@ -718,26 +875,29 @@ frappe.provide("frappe.vt");
 				const prepared = origPrepare.call(this, events);
 				if (this.doctype !== "Event") return prepared;
 				const stamp = empHelpers().stampPreparedEvent;
+				const style = this.event_color_style;
 				return (prepared || []).map((d) => {
+					let event = d;
 					if (stamp) {
-						return stamp(d, { eventDocName, eventFormHref });
+						event = stamp(d, { eventDocName, eventFormHref }) || d;
+					} else if (d && typeof d === "object") {
+						const name = eventDocName(d.name || d.id || d);
+						if (name) d.name = name;
+						if (d.calendar_instance_id) {
+							d.id = d.calendar_instance_id;
+						}
+						if (name) {
+							d.url = eventFormHref(name);
+						}
+						const emp = eventEmployee(d);
+						d.custom_employé = emp;
+						d.extendedProps = Object.assign({}, d.extendedProps, {
+							custom_employé: emp,
+							calendar_instance_id: d.calendar_instance_id || d.id,
+							name: name || d.name,
+						});
 					}
-					const name = eventDocName(d.name || d.id || d);
-					if (name) d.name = name;
-					if (d.calendar_instance_id) {
-						d.id = d.calendar_instance_id;
-					}
-					if (name) {
-						d.url = eventFormHref(name);
-					}
-					const emp = eventEmployee(d);
-					d.custom_employé = emp;
-					d.extendedProps = Object.assign({}, d.extendedProps, {
-						custom_employé: emp,
-						calendar_instance_id: d.calendar_instance_id || d.id,
-						name: name || d.name,
-					});
-					return d;
+					return applySolidEventColors(event, style);
 				});
 			};
 		}
@@ -776,6 +936,7 @@ frappe.provide("frappe.vt");
 				this.cal_options.eventDidMount = (info) => {
 					if (typeof prevMount === "function") prevMount.call(this, info);
 					markEventEl(info);
+					paintSolidEventElement(info);
 				};
 				const prevClick = this.cal_options.eventClick;
 				this.cal_options.eventClick = (info) => {
@@ -853,6 +1014,11 @@ frappe.provide("frappe.vt");
 	frappe.vt_cal_employees.sanitize_calendar_filters = sanitizeCalendarFilters;
 	frappe.vt_cal_employees.employees_from_events = employeesFromEvents;
 	frappe.vt_cal_employees.attach = attach;
+	frappe.vt_cal_employees.normalize_event_hex = normalizeHex;
+	frappe.vt_cal_employees.relative_luminance = relativeLuminance;
+	frappe.vt_cal_employees.text_color_for_hex = textColorForHex;
+	frappe.vt_cal_employees.darken_event_hex = darkenHex;
+	frappe.vt_cal_employees.apply_solid_event_colors = applySolidEventColors;
 
 	$(document).on("click.vt-cal-emp-filter", closeMenuOnOutside);
 

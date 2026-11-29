@@ -159,6 +159,17 @@
 }
 
 /*
+ * Calendrier Event seulement (classe posée par event_calendar.js).
+ * L'heure d'un créneau est forcée en ink-gray-7 par Dokos : illisible sur
+ * un aplat employé sombre. On hérite du textColor choisi par luminance.
+ * Les événements en mode Bordure (fc-event--outlined) gardent le gris Dokos,
+ * ils sont sur le fond carte.
+ */
+body.vt-event-calendar-page .fc .fc-timegrid-event:not(.fc-event--outlined) .fc-event-time {
+	color: inherit;
+}
+
+/*
  * Calendar-only: hide the ListView Assigned/Tags pane. Document overflow
  * unlock is desk-wide (vt_forms.bundle.css + vt_desk_mobile_scroll.js).
  */
