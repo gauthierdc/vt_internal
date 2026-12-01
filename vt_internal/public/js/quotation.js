@@ -198,16 +198,24 @@ function addStatusDialogButton(frm) {
             fields: [
                 { label: 'Nouveau statut', fieldname: 'status', fieldtype: 'Select', options: options_statut },
                 { label: 'Numéro de variante', fieldname: 'variant_number', fieldtype: 'Int', default: 1, hidden: 1 },
-                { label: 'Description', fieldname: 'description', fieldtype: 'Small Text' },
+                { label: 'Description', fieldname: 'description', fieldtype: 'Small Text', reqd: 1 },
                 { label: 'Probabilité de conversion', fieldname: 'prob', fieldtype: 'Percent' },
                 { label: 'Date de la prochaine relance manuelle', fieldname: 'followup_date', fieldtype: 'Date' }
             ],
             size: 'small',
             primary_action_label: 'Modifier',
             primary_action(values) {
+                // get_values() renvoie null si un champ reqd est vide : ne rien faire,
+                // le dialogue reste ouvert et aucune ligne n'est ajoutée.
+                if (!values) return;
+                const description = String(values.description || '').trim();
+                if (!description) {
+                    frappe.msgprint('La description est obligatoire.');
+                    return;
+                }
                 if (values.prob !== undefined && values.prob !== null) frm.set_value('custom_probabilite_de_conversion', values.prob);
-                if (values.status || values.description) {
-                    frm.add_child('custom_status_internes', { statut: values.status, description: values.description });
+                if (values.status || description) {
+                    frm.add_child('custom_status_internes', { statut: values.status, description });
                 }
                 frm.set_value('custom_date_de_relance', values.followup_date);
                 if (values.status === 'Variante') {
