@@ -7,7 +7,24 @@ app_license = "mit"
 # required_apps = []
 
 fixtures = [
-	{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]}
+	{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]},
+	# Origine client. Ne pas élargir le filtre : un export reprendrait
+	# tous les Custom Fields du site.
+	{"dt": "Custom Field", "filters": [["name", "in", ["Customer-custom_origine"]]]},
+	# Libellé et visibilité de Quotation.utm_source uniquement.
+	# Pas de field_order ici : il dépend des champs custom du site et est
+	# réécrit par after_migrate (vt_internal.vt_internal.origine).
+	{
+		"dt": "Property Setter",
+		"filters": [[
+			"name",
+			"in",
+			[
+				"Quotation-utm_source-hidden",
+				"Quotation-utm_source-label",
+			],
+		]],
+	},
 ]
 
 # Includes in <head>
@@ -139,7 +156,11 @@ doctype_calendar_js = {"Event": "public/js/event_calendar.js"}
 # after_uninstall = "vt_internal.uninstall.after_uninstall"
 
 # after_migrate : Custom Field Event + copie de custom_employé (idempotent).
-after_migrate = ["vt_internal.vt_internal.setup.event_employees.after_migrate"]
+# Origine : UTM Source « Récurrent » + position de Quotation.utm_source.
+after_migrate = [
+	"vt_internal.vt_internal.setup.event_employees.after_migrate",
+	"vt_internal.vt_internal.origine.after_migrate",
+]
 
 # Integration Setup
 # ------------------

@@ -1,6 +1,8 @@
 # vt_internal/quotation/events.py
 import frappe
 
+from vt_internal.vt_internal.origine import set_quotation_utm_source
+
 # ---------------------------------------------------------------------------
 # Hooks Quotation : événements du document Quotation
 # ---------------------------------------------------------------------------
@@ -24,12 +26,15 @@ def validate(doc, method=None):
         doc.custom_expert_name = None
         doc.custom_expert_tel = None
         doc.custom_expert_email = None
+    # Uniquement si l'origine est vide : une valeur déjà posée n'est pas écrasée.
+    set_quotation_utm_source(doc)
 
 def before_insert(doc, method=None):
     """Avant l'insertion en base : concatène les termes du devis."""
     company_terms = frappe.db.get_value("Company", doc.company, "custom_quotation_terms") or ""
     cost_center_terms = frappe.db.get_value("Cost Center", doc.cost_center, "custom_quotation_terms") or ""
     doc.terms = f"{company_terms}\n{cost_center_terms}"
+    set_quotation_utm_source(doc)
 
 def after_insert(doc, method=None):
     """Juste après l'insertion en base."""

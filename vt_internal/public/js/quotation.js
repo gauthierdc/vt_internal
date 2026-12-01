@@ -243,6 +243,29 @@ function removeSetAsLostButton(frm) {
     frm.remove_custom_button(__('Considérer comme perdu'));
 }
 
+// Même règle que vt_internal.vt_internal.origine.utm_source_for_customer.
+// N'écrase pas une origine déjà renseignée.
+function originFromCustomer(status, origine) {
+    if (status === 'Récurrent' || status === 'En compte') {
+        return 'Récurrent';
+    }
+    return origine || '';
+}
+
+function applyCustomerOrigin(frm) {
+    if (frm.doc.utm_source) return;
+    if (frm.doc.quotation_to !== 'Customer' || !frm.doc.party_name) return;
+    const party = frm.doc.party_name;
+    frappe.db.get_value('Customer', party, ['custom_internal_status', 'custom_origine']).then(r => {
+        if (frm.doc.utm_source) return;
+        if (frm.doc.party_name !== party || frm.doc.quotation_to !== 'Customer') return;
+        const source = originFromCustomer(r.message?.custom_internal_status, r.message?.custom_origine);
+        if (source) {
+            frm.set_value('utm_source', source);
+        }
+    });
+}
+
 // Main form handlers - keep concise and call helpers
 frappe.ui.form.on('Quotation', {
     onload_post_render: (frm) => removeSetAsLostButton(frm),
@@ -267,6 +290,7 @@ frappe.ui.form.on('Quotation', {
         .then(r => {
             frm.set_value({ cost_center: r.message.custom_default_cost_center, mode_of_payment: r.message.mode_of_payment });
         });
+        applyCustomerOrigin(frm);
     },
 
     cost_center(frm) {
