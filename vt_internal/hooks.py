@@ -6,9 +6,7 @@ app_email = "gauthier@de-chezelles.com"
 app_license = "mit"
 # required_apps = []
 
-fixtures = [
-	{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]}
-]
+fixtures = [{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]}]
 
 # Includes in <head>
 # ------------------
@@ -228,7 +226,15 @@ doc_events = {
 	"Expense": {
 		"validate": "vt_internal.vt_internal.events.expense.validate",
 		"before_submit": "vt_internal.vt_internal.events.expense.before_submit",
-		"on_submit": "vt_internal.vt_internal.events.expense.on_submit",
+		"on_submit": [
+			"vt_internal.vt_internal.events.expense.on_submit",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
+		"on_cancel": "vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+	},
+	"Expense Claim": {
+		"on_submit": "vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		"on_cancel": "vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
 	},
 	"Fabrication VT": {
 		"on_update": "vt_internal.vt_internal.events.fabrication_vt.on_update",
@@ -274,7 +280,11 @@ doc_events = {
 		"before_validate": "vt_internal.vt_internal.events.purchase_order.before_validate",
 		"validate": "vt_internal.vt_internal.events.purchase_order.validate",
 		"after_insert": "vt_internal.vt_internal.events.purchase_order.after_insert",
-		"on_submit": "vt_internal.vt_internal.events.purchase_order.on_submit",
+		"on_submit": [
+			"vt_internal.vt_internal.events.purchase_order.on_submit",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
+		"on_cancel": "vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
 		"before_update_after_submit": "vt_internal.vt_internal.events.purchase_order.before_update_after_submit",
 	},
 	"Purchase Receipt": {
@@ -293,7 +303,11 @@ doc_events = {
 		"before_validate": "vt_internal.vt_internal.events.sales_invoice.before_validate",
 		"before_insert": "vt_internal.vt_internal.events.sales_invoice.before_insert",
 		"validate": "vt_internal.vt_internal.events.sales_invoice.validate",
-		"on_submit": "vt_internal.vt_internal.events.sales_invoice.on_submit",
+		"on_submit": [
+			"vt_internal.vt_internal.events.sales_invoice.on_submit",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
+		"on_cancel": "vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
 		"before_update_after_submit": "vt_internal.vt_internal.events.sales_invoice.before_update_after_submit",
 		"before_print": "vt_internal.vt_internal.events.sales_invoice.before_print",
 	},
@@ -302,9 +316,15 @@ doc_events = {
 		"before_insert": "vt_internal.vt_internal.events.sales_order.before_insert",
 		"validate": "vt_internal.vt_internal.events.sales_order.validate",
 		"before_submit": "vt_internal.vt_internal.events.sales_order.before_submit",
-		"on_submit": "vt_internal.vt_internal.events.sales_order.on_submit",
+		"on_submit": [
+			"vt_internal.vt_internal.events.sales_order.on_submit",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
 		"before_update_after_submit": "vt_internal.vt_internal.events.sales_order.before_update_after_submit",
-		"on_cancel": "vt_internal.vt_internal.events.sales_order.on_cancel",
+		"on_cancel": [
+			"vt_internal.vt_internal.events.sales_order.on_cancel",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
 		"on_trash": "vt_internal.vt_internal.events.sales_order.on_trash",
 		"before_print": "vt_internal.vt_internal.events.sales_order.before_print",
 	},
@@ -316,8 +336,14 @@ doc_events = {
 		"before_insert": "vt_internal.vt_internal.events.timesheet.before_insert",
 		"validate": "vt_internal.vt_internal.events.timesheet.validate",
 		"before_submit": "vt_internal.vt_internal.events.timesheet.before_submit",
-		"on_submit": "vt_internal.vt_internal.events.timesheet.on_submit",
-		"on_cancel": "vt_internal.vt_internal.events.timesheet.on_cancel",
+		"on_submit": [
+			"vt_internal.vt_internal.events.timesheet.on_submit",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
+		"on_cancel": [
+			"vt_internal.vt_internal.events.timesheet.on_cancel",
+			"vt_internal.vt_internal.utils.project_margins.enqueue_from_doc",
+		],
 	},
 	"Work Completion Receipt": {
 		"before_insert": "vt_internal.vt_internal.events.work_completion_receipt.before_insert",
@@ -354,29 +380,28 @@ scheduler_events = {
 	],
 	"daily": [
 		"vt_internal.vt_internal.tasks.update_recurring_customer_status.update_recurring_customer_status",
+		"vt_internal.vt_internal.tasks.refresh_project_margins.refresh_open_and_recent_projects",
 	],
 	"weekly": [
 		"vt_internal.vt_internal.tasks.weekly_expense_reminder.weekly_expense_reminder",
 		"vt_internal.vt_internal.tasks.weekly_crm_notes_mail.weekly_crm_notes_mail",
 	],
 	"cron": {
-			# Chaque vendredi à 19h
-			"0 19 * * 5": [
-					"vt_internal.vt_internal.weekly_hours_report.send_by_mail_weekly_hours_report"
-			],
-			# Tous les soirs à 18h : rappel J-1 (SMS ou e-mail) si custom_envoyer_sms_client
-			"0 18 * * *": [
-					"vt_internal.vt_internal.tasks.rappel_intervention.rappel_chantier",
-					"vt_internal.vt_internal.tasks.rappel_intervention.rappel_visite_technique",
-			],
-			# Jeudi 18h30 (timezone du site, Europe/Paris) — Devis relances VS
-			"30 18 * * 4": [
-					"vt_internal.vt_internal.tasks.devis_relances.send_vs",
-			],
-			# Vendredi 18h00 (timezone du site, Europe/Paris) — Devis relances Riviera
-			"0 18 * * 5": [
-					"vt_internal.vt_internal.tasks.devis_relances.send_riviera",
-			],
+		# Chaque vendredi à 19h
+		"0 19 * * 5": ["vt_internal.vt_internal.weekly_hours_report.send_by_mail_weekly_hours_report"],
+		# Tous les soirs à 18h : rappel J-1 (SMS ou e-mail) si custom_envoyer_sms_client
+		"0 18 * * *": [
+			"vt_internal.vt_internal.tasks.rappel_intervention.rappel_chantier",
+			"vt_internal.vt_internal.tasks.rappel_intervention.rappel_visite_technique",
+		],
+		# Jeudi 18h30 (timezone du site, Europe/Paris) — Devis relances VS
+		"30 18 * * 4": [
+			"vt_internal.vt_internal.tasks.devis_relances.send_vs",
+		],
+		# Vendredi 18h00 (timezone du site, Europe/Paris) — Devis relances Riviera
+		"0 18 * * 5": [
+			"vt_internal.vt_internal.tasks.devis_relances.send_riviera",
+		],
 	},
 }
 
@@ -478,4 +503,3 @@ override_whitelisted_methods = {
 # default_log_clearing_doctypes = {
 # 	"Logging DocType Name": 30  # days to retain logs
 # }
-
