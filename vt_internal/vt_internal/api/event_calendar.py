@@ -1,8 +1,11 @@
 # Copyright (c) 2026, Verre & Transparence and contributors
-# API du drawer d'événement (remplace le popover natif sur le calendrier Dokos).
+# API du calendrier Event.
 #
-#   - get_event_detail : détail enrichi (VT/FDT, adresse, téléphone) pour la modale
+#   - get_event_detail : détail enrichi (VT/FDT, adresse, téléphone)
 #   - get_calendar_employees : employés distincts visibles sur [start, end] (dropdown filtre)
+#
+# Le clic ouvre le popover Dokos. get_event_popup_sections y ajoute la fiche
+# de travail ; ce module ne sert plus à un second popup.
 
 import datetime
 import json
@@ -90,27 +93,52 @@ UNASSIGNED_EMPLOYEE = ""
 UNASSIGNED_LABEL = "Sans employé"
 UNASSIGNED_COLOR = "#FFEE00"
 
+# Même carte que le calendrier Event : get_events du bureau l'exige pour
+# ramener les colonnes (le SELECT de base ne suffit plus à lui seul côté Dokos).
+CALENDAR_FIELD_MAP = {
+	"start": "starts_on",
+	"end": "ends_on",
+	"id": "name",
+	"allDay": "all_day",
+	"title": "subject",
+	"status": "event_type",
+	"color": "color",
+	"rrule": "rrule",
+	"secondary_status": "status",
+	"custom_employé": "custom_employé",
+}
 
-def _event_employee_id(event):
-	# Après le split get_events : un item = un employé (custom_employé de l'instance).
-	return (event.get("custom_employé") or "").strip()
+
+def _event_employee_ids(event):
+	"""Employés de l'item. `vt_employees` (liste) prime sur le Link historique."""
+	raw = event.get("vt_employees")
+	if isinstance(raw, (list, tuple)):
+		ids = []
+		for value in raw:
+			text = (value or "").strip() if isinstance(value, str) else ""
+			if text and text not in ids:
+				ids.append(text)
+		return ids or [UNASSIGNED_EMPLOYEE]
+	one = (event.get("custom_employé") or "").strip()
+	return [one] if one else [UNASSIGNED_EMPLOYEE]
 
 
 def build_employee_rows(events, employee_details=None):
 	"""Agrège les blocs calendrier en lignes de filtre : name, employee_name, color, event_count.
 
 	`employee_details` : {employee_name_id: {employee_name, custom_couleur}}.
-	Un Event Ahmed+Solène arrive déjà en 2 items : il compte pour les deux.
-	Les événements sans employé sont regroupés sous « Sans employé ».
+	Un Event Ahmed+Solène compte une fois pour chacun (`vt_employees`),
+	sans dupliquer la ligne calendrier. Les événements sans employé sont
+	regroupés sous « Sans employé ».
 	"""
 	employee_details = employee_details or {}
 	counts = {}
 	fallback_color = {}
 	for event in events or []:
-		emp = _event_employee_id(event)
-		counts[emp] = counts.get(emp, 0) + 1
-		if emp and emp not in fallback_color and event.get("color"):
-			fallback_color[emp] = event.get("color")
+		for emp in _event_employee_ids(event):
+			counts[emp] = counts.get(emp, 0) + 1
+			if emp and emp not in fallback_color and event.get("color"):
+				fallback_color[emp] = event.get("color")
 
 	rows = []
 	for emp, count in counts.items():
@@ -199,13 +227,23 @@ def _sanitize_filters(filters):
 	return cleaned or None
 
 
-def _safe_get_events(get_events, start, end, filters):
+def _call_get_events(get_events, start, end, filters, field_map):
+	"""Passe `field_map`. Repli sans lui si l'ancienne signature le refuse."""
 	try:
+		return get_events(start=start, end=end, filters=filters, field_map=field_map) or []
+	except TypeError:
 		return get_events(start=start, end=end, filters=filters) or []
+
+
+def _safe_get_events(get_events, start, end, filters, field_map=None):
+	if field_map is None:
+		field_map = CALENDAR_FIELD_MAP
+	try:
+		return _call_get_events(get_events, start, end, filters, field_map)
 	except Exception:
 		if filters:
 			try:
-				return get_events(start=start, end=end, filters=None) or []
+				return _call_get_events(get_events, start, end, None, field_map)
 			except Exception:
 				return []
 		return []
@@ -224,5 +262,5 @@ def get_calendar_employees(start, end, filters=None):
 	end = _as_date_param(end)
 	filters = _sanitize_filters(filters)
 	events = _safe_get_events(get_events, start, end, filters)
-	ids = {_event_employee_id(e) for e in events}
+	ids = {emp for event in events for emp in _event_employee_ids(event)}
 	return build_employee_rows(events, _employee_details(ids))

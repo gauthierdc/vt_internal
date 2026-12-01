@@ -73,6 +73,46 @@ export function employeeFromInstanceId(id) {
 	return emp;
 }
 
+function readEmployeeList(obj) {
+	if (!obj || typeof obj !== "object" || !Array.isArray(obj.vt_employees)) return null;
+	const ids = [];
+	obj.vt_employees.forEach((value) => {
+		const text = String(value || "").trim();
+		if (text && ids.indexOf(text) === -1) ids.push(text);
+	});
+	return ids;
+}
+
+export function eventEmployees(ev) {
+	if (!ev) return [];
+	if (ev.event && ev.event !== ev) return eventEmployees(ev.event);
+	const bags = [
+		ev,
+		ev.extendedProps,
+		ev.extendedProps && ev.extendedProps.extendedProps,
+		ev._def && ev._def.extendedProps,
+	];
+	if (typeof ev.toPlainObject === "function") {
+		try {
+			bags.push(ev.toPlainObject());
+		} catch (_e) {
+			/* EventApi incomplet */
+		}
+	}
+	for (const bag of bags) {
+		const list = readEmployeeList(bag);
+		if (list) return list;
+	}
+	const one = eventEmployee(ev);
+	return one ? [one] : [];
+}
+
+export function eventIsVisible(ev, isVisible) {
+	const emps = eventEmployees(ev);
+	if (!emps.length) return isVisible("");
+	return emps.some((name) => isVisible(name));
+}
+
 export function eventEmployee(ev) {
 	if (!ev) return "";
 	if (ev.event && ev.event !== ev) return eventEmployee(ev.event);
@@ -124,14 +164,20 @@ export function employeesFromEvents(cal, hint, unassignedLabel = "Sans employé"
 	const counts = new Map();
 	const colors = new Map();
 	events.forEach((ev) => {
-		const name = eventEmployee(ev);
-		const key = name || NONE;
-		counts.set(key, (counts.get(key) || 0) + 1);
-		if (!colors.has(key)) {
-			const xp = (ev && ev.extendedProps) || {};
-			const color = ev.backgroundColor || xp.color || ev.color;
-			if (color) colors.set(key, color);
-		}
+		const emps = eventEmployees(ev);
+		const keys = emps.length ? emps : [NONE];
+		const seen = new Set();
+		keys.forEach((name) => {
+			const key = name || NONE;
+			if (seen.has(key)) return;
+			seen.add(key);
+			counts.set(key, (counts.get(key) || 0) + 1);
+			if (!colors.has(key)) {
+				const xp = (ev && ev.extendedProps) || {};
+				const color = ev.backgroundColor || xp.color || ev.color;
+				if (color) colors.set(key, color);
+			}
+		});
 	});
 	return Array.from(counts.entries()).map(([key, event_count]) => ({
 		name: key === NONE ? "" : key,
@@ -175,21 +221,50 @@ export function asEmployeeRows(message) {
 	return [];
 }
 
-export function stampPreparedEvent(d, { eventDocName, eventFormHref } = {}) {
+export function stampPreparedEvent(d, options = {}) {
+	const eventDocName = options.eventDocName;
 	if (!d || typeof d !== "object") return d;
 	const rawName = d.name || d.id || "";
 	const name = eventDocName ? eventDocName(rawName) : String(rawName).split("::")[0];
 	if (name) d.name = name;
+	// Pas d'url : un <a href> navigue au clic et empêche le popover Dokos
+	// (le seul handler) de s'ouvrir. L'id reste le name du document.
 	if (d.calendar_instance_id) d.id = d.calendar_instance_id;
-	if (name && eventFormHref) d.url = eventFormHref(name);
-	const emp = eventEmployee(d);
-	d.custom_employé = emp;
+	else if (name) d.id = name;
+	const emps = eventEmployees(d);
+	d.vt_employees = emps;
+	d.custom_employé = emps[0] || "";
 	d.extendedProps = Object.assign({}, d.extendedProps, {
-		custom_employé: emp,
-		calendar_instance_id: d.calendar_instance_id || d.id,
+		custom_employé: d.custom_employé,
+		vt_employees: emps,
+		calendar_instance_id: d.calendar_instance_id || "",
 		name: name || d.name,
 	});
 	return d;
+}
+
+export function eventPopupSections(doc, translate) {
+	const __t = typeof translate === "function" ? translate : (text) => text;
+	if (!doc || typeof doc !== "object") return [];
+	const cards = [];
+	if (doc.custom_fiche_de_travail) {
+		cards.push({
+			doctype: "Fiche de travail",
+			docname: doc.custom_fiche_de_travail,
+			title: String(doc.custom_fiche_de_travail),
+			header_label: __t("Fiche de travail"),
+		});
+	}
+	if (doc.custom_visite_technique) {
+		cards.push({
+			doctype: "Visite Technique",
+			docname: doc.custom_visite_technique,
+			title: String(doc.custom_visite_technique),
+			header_label: __t("Visite technique"),
+		});
+	}
+	if (!cards.length) return [];
+	return [{ label: __t("Interventions"), cards }];
 }
 
 export const EVENT_CALENDAR_PAGE_CLASS = "vt-event-calendar-page";
@@ -274,6 +349,9 @@ export function attachCalendarEmployeeHelpers(target) {
 	dest.serializeCalendarDate = serializeCalendarDate;
 	dest.sanitizeCalendarFilters = sanitizeCalendarFilters;
 	dest.eventEmployee = eventEmployee;
+	dest.eventEmployees = eventEmployees;
+	dest.eventIsVisible = eventIsVisible;
+	dest.eventPopupSections = eventPopupSections;
 	dest.employeeFromInstanceId = employeeFromInstanceId;
 	dest.employeesFromEvents = employeesFromEvents;
 	dest.mergeEmployeeRows = mergeEmployeeRows;

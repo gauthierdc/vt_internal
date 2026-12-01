@@ -13,6 +13,17 @@ const SRC_URL = new URL("./event_calendar.js", import.meta.url);
 const src = fs.readFileSync(SRC_URL, "utf8");
 const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
+test("le clic d'événement n'est pas repris : le popover Dokos reste le seul handler", () => {
+	assert.equal(code.includes("cal_options.eventClick"), false);
+	assert.equal(code.includes("openEventForm"), false);
+	assert.match(src, /get_event_popup_sections/);
+	assert.match(src, /Fiche de travail/);
+	const popup = fs.readFileSync(new URL("./vt_event_popup.bundle.js", import.meta.url), "utf8");
+	assert.equal(popup.includes("stopImmediatePropagation"), false);
+	assert.equal(popup.includes('addEventListener("click"'), false);
+	assert.equal(popup.includes("openDrawer"), false);
+});
+
 test("le source ne mute plus display et ne branche eventsSet qu'une fois", () => {
 	assert.equal(code.includes('setProp("display"'), false);
 	assert.equal(code.includes("setProp('display'"), false);
@@ -44,6 +55,13 @@ test("eventsSet ne boucle plus et le filtre ne passe que par vt-cal-hidden", asy
 	assert.deepEqual(
 		eventClassNames({ event: { extendedProps: { custom_employé: "Bob" } } }),
 		[]
+	);
+	assert.deepEqual(
+		eventClassNames({
+			event: { extendedProps: { vt_employees: ["Alice", "Bob"] } },
+		}),
+		[],
+		"un Event à deux employés reste visible tant qu'un des deux est coché"
 	);
 
 	assert.equal(

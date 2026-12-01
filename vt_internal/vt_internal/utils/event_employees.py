@@ -14,6 +14,8 @@ Règle de couleur (documentée) :
 
 from __future__ import annotations
 
+import re
+
 DEFAULT_EVENT_COLOR = "#FFEE00"
 EVENT_EMPLOYEE_DOCTYPE = "Event Employee"
 EVENT_EMPLOYEE_FIELD = "custom_event_employees"
@@ -215,8 +217,211 @@ def event_doc_name(value):
 	return text.split("::", 1)[0]
 
 
+def annotate_calendar_events(events, employees_by_event, employee_colors=None, only_employees=None):
+	"""Un Event (ou une occurrence) = un item calendrier.
+
+	Le calendrier Dokos déduplique par `name` et ouvre le popover sur cet id.
+	Dupliquer une ligne par employé superpose les blocs et casse le filtre.
+
+	`only_employees` : ids du filtre. L'événement est ignoré s'il n'est
+	assigné à aucun d'eux. S'il n'en reste qu'un, la couleur du bloc est
+	celle de cet employé. Sinon on garde `Event.color`.
+	"""
+	employee_colors = employee_colors or {}
+	only = None
+	if only_employees is not None:
+		only = {(emp or "").strip() for emp in only_employees if (emp or "").strip()}
+	result = []
+	for event in events or []:
+		item = event.copy() if hasattr(event, "copy") else dict(event)
+		name = item.get("name")
+		legacy = (item.get(LEGACY_EMPLOYEE_FIELD) or "").strip()
+		emps = list(employees_by_event.get(name) or [])
+		if not emps and legacy:
+			emps = [legacy]
+		if only is not None:
+			emps = [emp for emp in emps if emp in only]
+			if not emps:
+				continue
+		item["vt_employees"] = list(emps)
+		item[LEGACY_EMPLOYEE_FIELD] = emps[0] if emps else ""
+		if len(emps) == 1:
+			color = employee_colors.get(emps[0])
+			if color:
+				item["color"] = color
+		item.pop("calendar_instance_id", None)
+		result.append(item)
+	return result
+
+
+def dedupe_event_rows(events):
+	"""Une ligne SQL par Event. Un JOIN enfant (filtre) répète le parent."""
+	seen = set()
+	result = []
+	for event in events or []:
+		name = event.get("name") if hasattr(event, "get") else None
+		if name:
+			if name in seen:
+				continue
+			seen.add(name)
+		result.append(event)
+	return result
+
+
+_EMPLOYEE_FILTER_FIELDS = {"custom_employé", "custom_employe", "custom_employee"}
+_SAFE_FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _parse_json_like(value):
+	if not isinstance(value, str):
+		return value
+	import json
+
+	try:
+		return json.loads(value)
+	except Exception:
+		return value
+
+
+def _ids_from_employee_op(operator, value):
+	"""Ids pour `=` / `in`. None si l'opérateur n'est pas un filtre d'égalité."""
+	op = str(operator or "").lower()
+	if op == "=":
+		text = str(value).strip() if value is not None else ""
+		return [text] if text else []
+	if op == "in":
+		if isinstance(value, str):
+			value = [part.strip() for part in value.split(",") if part.strip()]
+		if not isinstance(value, (list, tuple)):
+			return []
+		return [str(part).strip() for part in value if str(part).strip()]
+	return None
+
+
+def _employee_filter_parts(row):
+	"""(operator, value) si la ligne filtre un employé, sinon None."""
+	if isinstance(row, dict):
+		fieldname = row.get("fieldname")
+		doctype = row.get("doctype")
+		if fieldname in _EMPLOYEE_FILTER_FIELDS or (
+			fieldname == "employee" and doctype in ("Event Employee", "event employee")
+		):
+			return row.get("operator"), row.get("value")
+		return None
+	if not isinstance(row, (list, tuple)):
+		return None
+	if len(row) >= 4 and row[1] in _EMPLOYEE_FILTER_FIELDS:
+		return row[2], row[3]
+	if len(row) >= 4 and row[0] in ("Event Employee", "event employee") and row[1] == "employee":
+		return row[2], row[3]
+	if len(row) >= 3 and row[0] in _EMPLOYEE_FILTER_FIELDS:
+		return row[1], row[2]
+	return None
+
+
+def partition_employee_filters(filters):
+	"""Sépare le filtre employé du reste envoyé par le calendrier.
+
+	Retourne `(employee_ids, remaining)`.
+	`employee_ids` est None s'il n'y a pas de filtre employé.
+	Une liste (éventuellement vide) veut dire que le filtre est posé :
+	le Link `custom_employé` est vidé depuis la table enfant, donc le
+	comparer en SQL ne renvoie plus les événements.
+	"""
+	filters = _parse_json_like(filters)
+	if filters in (None, "", [], {}, ()):
+		return None, None
+	if isinstance(filters, dict):
+		remaining = {}
+		ids = None
+		for fieldname, value in filters.items():
+			if fieldname not in _EMPLOYEE_FILTER_FIELDS:
+				remaining[fieldname] = value
+				continue
+			if isinstance(value, (list, tuple)) and value and str(value[0]).lower() in ("=", "in", "!=", "not in"):
+				found = _ids_from_employee_op(value[0], value[1] if len(value) > 1 else None)
+			else:
+				found = _ids_from_employee_op("=", value)
+			if found is None:
+				remaining[fieldname] = value
+				continue
+			ids = found if ids is None else [emp for emp in ids if emp in found]
+		return ids, (remaining or None)
+	if not isinstance(filters, (list, tuple)):
+		return None, filters
+	remaining = []
+	ids = None
+	for row in filters:
+		parts = _employee_filter_parts(row)
+		if parts is None:
+			remaining.append(list(row) if isinstance(row, tuple) else row)
+			continue
+		found = _ids_from_employee_op(parts[0], parts[1])
+		if found is None:
+			remaining.append(list(row) if isinstance(row, tuple) else row)
+			continue
+		ids = found if ids is None else [emp for emp in ids if emp in found]
+	return ids, (remaining or None)
+
+
+def extra_event_columns(field_map, fields, base_fields, known_fields):
+	"""Colonnes de `field_map` / `fields` à ajouter au SELECT, sans doublon.
+
+	Le calendrier Dokos envoie `field_map` (et la liste `fields` des colonnes
+	d'aperçu). On n'ajoute qu'un vrai champ Event, pas déjà sélectionné :
+	répéter `custom_employé` ou interpoler une valeur quelconque casse la requête.
+	"""
+	if not known_fields:
+		return []
+	base = set(base_fields or [])
+	names = []
+	parsed = _parse_json_like(field_map)
+	if isinstance(parsed, dict):
+		names.extend(parsed.values())
+	parsed_fields = _parse_json_like(fields)
+	if isinstance(parsed_fields, (list, tuple)):
+		names.extend(parsed_fields)
+	extra = []
+	seen = set()
+	for name in names:
+		if not isinstance(name, str) or name in base or name in seen:
+			continue
+		if not _SAFE_FIELD.match(name) or name not in known_fields:
+			continue
+		seen.add(name)
+		extra.append(name)
+	return extra
+
+
+def assigned_to_any_sql(employee_ids, event_alias="`tabEvent`"):
+	"""Clause paramétrée : l'Event est assigné à l'un des employés.
+
+	La valeur n'est jamais interpolée dans le SQL (un nom du type O'Hara
+	resterait un paramètre).
+	"""
+	ids = []
+	for emp in employee_ids or []:
+		text = (emp or "").strip()
+		if text and text not in ids:
+			ids.append(text)
+	if not ids:
+		return " AND 1=0", {}
+	clauses = []
+	params = {}
+	for index, emp in enumerate(ids):
+		key = f"vt_cal_emp_{index}"
+		params[key] = emp
+		clauses.append(
+			EVENT_ASSIGNED_TO_EMPLOYEE_SQL.format(event=event_alias).replace("%(employee)s", f"%({key})s")
+		)
+	return " AND (" + " OR ".join(clauses) + ")", params
+
+
 def expand_calendar_events(events, employees_by_event, employee_colors=None):
 	"""Duplique chaque Event en N items d'affichage (1 par employé).
+
+	Conservé pour les appelants qui veulent encore une ligne par employé.
+	Le calendrier Desk utilise `annotate_calendar_events` (une ligne).
 
 	`employees_by_event` : {event_name: [employee_id, ...]}.
 	Sans employé (ni table, ni Link) → un item « Sans employé ».

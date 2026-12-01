@@ -13,12 +13,40 @@
 # - Le dossier overrides/ si vide
 
 import datetime
-import json
 
 import frappe
 from frappe.desk.calendar import process_recurring_events
 from frappe.model.db_query import DatabaseQuery
 from frappe.utils import get_datetime, getdate
+
+from vt_internal.vt_internal.utils.event_employees import (
+	annotate_calendar_events,
+	assigned_to_any_sql,
+	child_table_ready,
+	dedupe_event_rows,
+	extra_event_columns,
+	partition_employee_filters,
+)
+
+# Colonnes déjà dans le SELECT. `field_map` ne doit pas les répéter :
+# le calendrier Dokos envoie starts_on, name, custom_employé, etc.
+_BASE_EVENT_FIELDS = (
+	"name",
+	"subject",
+	"image",
+	"status",
+	"description",
+	"color",
+	"starts_on",
+	"ends_on",
+	"owner",
+	"all_day",
+	"event_type",
+	"repeat_this_event",
+	"rrule",
+	"repeat_till",
+	"custom_employé",
+)
 
 
 def get_match_conditions_for_event(user, ignore_permissions=False):
@@ -38,6 +66,22 @@ def get_match_conditions_for_event(user, ignore_permissions=False):
 	return ""
 
 
+def _known_event_fieldnames():
+	"""Noms de champs Event, ou None si le meta n'est pas lisible."""
+	try:
+		meta = frappe.get_meta("Event")
+	except Exception:
+		return None
+	names = set()
+	for df in getattr(meta, "fields", None) or []:
+		fieldname = getattr(df, "fieldname", None)
+		if not fieldname and isinstance(df, dict):
+			fieldname = df.get("fieldname")
+		if fieldname:
+			names.add(fieldname)
+	return names or None
+
+
 @frappe.whitelist()
 def get_events(
 	start: str | datetime.date,
@@ -50,20 +94,22 @@ def get_events(
 	limit_page_length=None,
 	additional_condition=None,
 	ignore_permissions=False,
+	doctype=None,
+	fields=None,
+	order_by=None,
 ) -> list[frappe._dict]:
+	# `doctype`, `fields`, `order_by` : arguments du calendrier Dokos (get_args).
+	# `field_map` est envoyé par ce calendrier ; on n'ajoute que les colonnes
+	# qui ne sont pas déjà dans le SELECT.
+	del doctype, order_by
 	if not user:
 		user = frappe.session.user
 
-	if isinstance(filters, str):
-		filters = json.loads(filters)
+	# Le Link custom_employé est vidé : le filtre employé passe par la table enfant.
+	employee_ids, filters = partition_employee_filters(filters)
+	if employee_ids is not None and not employee_ids:
+		return []
 
-	additional_fields = ""
-	if field_map:
-		additional_fields = ", " + ", ".join(
-			[f"`tabEvent`.{f}" for f in frappe.parse_json(field_map).values()]
-		)
-
-	# Construire les conditions de filtre standard
 	filter_condition = ""
 	if filters:
 		from frappe.desk.reportview import get_filters_cond
@@ -77,8 +123,15 @@ def get_events(
 	if filter_condition and "`tabEvent Participants`" in filter_condition:
 		tables.append("`tabEvent Participants`")
 
-	# custom_employé : repli transition. La table enfant est jointe après coup
-	# pour produire N blocs calendrier (1 par employé) sans casser les permissions.
+	extra_cols = extra_event_columns(field_map, fields, _BASE_EVENT_FIELDS, _known_event_fieldnames())
+	additional_fields = ""
+	if extra_cols:
+		additional_fields = ", " + ", ".join(f"`tabEvent`.`{name}`" for name in extra_cols)
+
+	employee_sql, employee_params = ("", {})
+	if employee_ids:
+		employee_sql, employee_params = assigned_to_any_sql(employee_ids)
+
 	events = frappe.db.sql(
 		"""
 		SELECT `tabEvent`.name,
@@ -137,15 +190,20 @@ def get_events(
 			reminder_condition="AND coalesce(`tabEvent`.send_reminder, 0)=1" if for_reminder else "",
 			limit_condition=f"LIMIT {limit_page_length} OFFSET {limit_start}" if limit_page_length else "",
 			order_by="`tabEvent`.starts_on desc" if limit_page_length else "`tabEvent`.starts_on",
-			additional_condition=additional_condition or "",
+			additional_condition=(additional_condition or "") + employee_sql,
 		),
 		{
 			"start": start,
 			"end": end,
 			"user": user,
+			**employee_params,
 		},
 		as_dict=1,
 	)
+
+	# Un filtre sur une table enfant (participants) répète l'Event. On déduplique
+	# avant la récurrence : les occurrences, elles, restent distinctes.
+	events = dedupe_event_rows(events)
 
 	result = []
 	for event in events:
@@ -168,17 +226,12 @@ def get_events(
 		else:
 			result.append(event)
 
-	result = _split_events_for_calendar(result)
+	result = _annotate_events_for_calendar(result, only_employees=employee_ids)
 	return sorted(result, key=lambda d: d["starts_on"])
 
 
-def _split_events_for_calendar(events):
-	"""1 Event → N items FullCalendar (même name, id d'instance unique)."""
-	from vt_internal.vt_internal.utils.event_employees import (
-		child_table_ready,
-		expand_calendar_events,
-	)
-
+def _annotate_events_for_calendar(events, only_employees=None):
+	"""1 Event → 1 item. `vt_employees` porte les assignés pour le filtre."""
 	if not events:
 		return events
 
@@ -224,4 +277,6 @@ def _split_events_for_calendar(events):
 		except Exception:
 			employee_colors = {}
 
-	return expand_calendar_events(events, employees_by_event, employee_colors)
+	return annotate_calendar_events(
+		events, employees_by_event, employee_colors, only_employees=only_employees
+	)

@@ -19,7 +19,12 @@ absorb_legacy_employee = _MOD.absorb_legacy_employee
 calendar_instance_id = _MOD.calendar_instance_id
 event_doc_name = _MOD.event_doc_name
 employee_ids_from_rows = _MOD.employee_ids_from_rows
+annotate_calendar_events = _MOD.annotate_calendar_events
+assigned_to_any_sql = _MOD.assigned_to_any_sql
+dedupe_event_rows = _MOD.dedupe_event_rows
 expand_calendar_events = _MOD.expand_calendar_events
+extra_event_columns = _MOD.extra_event_columns
+partition_employee_filters = _MOD.partition_employee_filters
 get_event_employee_ids = _MOD.get_event_employee_ids
 resolve_canonical_color = _MOD.resolve_canonical_color
 DEFAULT_EVENT_COLOR = _MOD.DEFAULT_EVENT_COLOR
@@ -151,6 +156,109 @@ class TestExpandCalendarEvents(unittest.TestCase):
 		self.assertEqual(len(expanded), 1)
 		self.assertEqual(expanded[0]["custom_employé"], "EMP-LEGACY")
 		self.assertEqual(expanded[0]["color"], "#abcdef")
+
+	def test_annotate_keeps_one_row_for_several_employees(self):
+		events = [
+			{
+				"name": "EV03634",
+				"starts_on": "2026-11-27 09:00:00",
+				"color": "#VEHICLE",
+				"custom_employé": "",
+			}
+		]
+		annotated = annotate_calendar_events(
+			events,
+			{"EV03634": ["EMP-A", "EMP-B"]},
+			{"EMP-A": "#aa0000", "EMP-B": "#00aa00"},
+		)
+		self.assertEqual(len(annotated), 1)
+		self.assertEqual(annotated[0]["name"], "EV03634")
+		self.assertEqual(annotated[0]["vt_employees"], ["EMP-A", "EMP-B"])
+		self.assertNotIn("calendar_instance_id", annotated[0])
+		# Plusieurs employés : on garde la couleur du document (pas N aplats).
+		self.assertEqual(annotated[0]["color"], "#VEHICLE")
+
+	def test_annotate_filtered_to_one_employee_uses_that_color(self):
+		events = [{"name": "EV03634", "color": "#VEHICLE", "custom_employé": ""}]
+		annotated = annotate_calendar_events(
+			events,
+			{"EV03634": ["EMP-A", "EMP-B"]},
+			{"EMP-A": "#aa0000", "EMP-B": "#00aa00"},
+			only_employees=["EMP-B"],
+		)
+		self.assertEqual(len(annotated), 1)
+		self.assertEqual(annotated[0]["vt_employees"], ["EMP-B"])
+		self.assertEqual(annotated[0]["custom_employé"], "EMP-B")
+		self.assertEqual(annotated[0]["color"], "#00aa00")
+
+	def test_annotate_drops_event_outside_the_employee_filter(self):
+		events = [
+			{"name": "EV-1", "custom_employé": "EMP-A"},
+			{"name": "EV-2", "custom_employé": ""},
+		]
+		annotated = annotate_calendar_events(events, {}, {}, only_employees=["EMP-B"])
+		self.assertEqual(annotated, [])
+
+	def test_dedupe_event_rows_keeps_the_first_name(self):
+		rows = dedupe_event_rows(
+			[
+				{"name": "EV03634", "custom_employé": "EMP-A"},
+				{"name": "EV03634", "custom_employé": "EMP-B"},
+				{"name": "EV-2", "custom_employé": ""},
+			]
+		)
+		self.assertEqual([row["name"] for row in rows], ["EV03634", "EV-2"])
+		self.assertEqual(rows[0]["custom_employé"], "EMP-A")
+
+	def test_partition_employee_filter_leaves_other_filters(self):
+		ids, rest = partition_employee_filters(
+			[
+				["Event", "custom_employé", "=", "EMP-1"],
+				["Event", "status", "=", "Open"],
+			]
+		)
+		self.assertEqual(ids, ["EMP-1"])
+		self.assertEqual(rest, [["Event", "status", "=", "Open"]])
+
+	def test_partition_employee_filter_in_and_json_string(self):
+		ids, rest = partition_employee_filters(
+			'[["Event","custom_employé","in",["EMP-1","EMP-2"]],["Event","company","=","v-and-t"]]'
+		)
+		self.assertEqual(ids, ["EMP-1", "EMP-2"])
+		self.assertEqual(rest, [["Event", "company", "=", "v-and-t"]])
+
+	def test_partition_without_employee_filter(self):
+		ids, rest = partition_employee_filters([["Event", "status", "=", "Open"]])
+		self.assertIsNone(ids)
+		self.assertEqual(rest, [["Event", "status", "=", "Open"]])
+
+	def test_extra_event_columns_skips_duplicates_and_unsafe_names(self):
+		base = ("name", "starts_on", "custom_employé")
+		known = set(base) | {"custom_visite_technique", "subject"}
+		extra = extra_event_columns(
+			{
+				"id": "name",
+				"start": "starts_on",
+				"custom_employé": "custom_employé",
+				"vt": "custom_visite_technique",
+				"bad": "starts_on; DROP TABLE",
+			},
+			["subject", "name", "not_a_field"],
+			base,
+			known,
+		)
+		self.assertEqual(extra, ["custom_visite_technique", "subject"])
+		self.assertEqual(extra_event_columns({"id": "name"}, None, base, None), [])
+
+	def test_assigned_sql_binds_employee_ids(self):
+		sql, params = assigned_to_any_sql(["EMP-1", "O'Hara"])
+		self.assertNotIn("O'Hara", sql)
+		self.assertNotIn("EMP-1", sql)
+		self.assertEqual(params["vt_cal_emp_0"], "EMP-1")
+		self.assertEqual(params["vt_cal_emp_1"], "O'Hara")
+		self.assertIn("%(vt_cal_emp_0)s", sql)
+		self.assertIn("%(vt_cal_emp_1)s", sql)
+		self.assertTrue(sql.strip().startswith("AND"))
 
 	def test_employee_color_overrides_vehicle_canonical_on_blocks(self):
 		events = [{"name": "EV-4", "starts_on": "x", "color": "#VEHICLE", "custom_employé": ""}]
