@@ -54,6 +54,12 @@
 							options: "Territory",
 							reqd: 1,
 						},
+						{
+							fieldtype: "Link",
+							fieldname: "custom_origine",
+							label: __("Origine du client"),
+							options: "UTM Source",
+						},
 
 						{ fieldtype: "Section Break", label: __("Détails du compte principal") },
 						{
@@ -150,6 +156,9 @@
 							email_id: values.email_id,
 							mobile_no: values.mobile_no,
 						};
+						if (values.custom_origine) {
+							customer_doc.custom_origine = values.custom_origine;
+						}
 
 						const insert_customer = await frappe.call({
 							method: "frappe.client.insert",

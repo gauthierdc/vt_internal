@@ -1,0 +1,19 @@
+[
+ {
+  "allow_in_quick_entry": 1,
+  "allow_on_submit": 0,
+  "doctype": "Custom Field",
+  "dt": "Customer",
+  "fieldname": "custom_origine",
+  "fieldtype": "Link",
+  "hidden": 0,
+  "insert_after": "custom_internal_status",
+  "is_system_generated": 0,
+  "label": "Origine du client",
+  "module": "VT internal",
+  "name": "Customer-custom_origine",
+  "options": "UTM Source",
+  "reqd": 0,
+  "translatable": 0
+ }
+]
