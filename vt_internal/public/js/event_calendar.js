@@ -4,12 +4,41 @@ if (!localStorage.getItem("cal_initialView")) {
 	localStorage.setItem("cal_initialView", isMobile ? "timeGridDay" : "timeGridWeek");
 }
 
+// Cartes du popover Dokos (EventPopupManager). Un seul handler de clic :
+// ce popover, pas un second drawer. La fiche / la VT s'ouvrent depuis ici.
+function eventPopupSections(doc) {
+	const helpers = (frappe.vt && frappe.vt.calendar_employees) || {};
+	const translate = typeof __ === "function" ? __ : (text) => text;
+	if (typeof helpers.eventPopupSections === "function") {
+		return helpers.eventPopupSections(doc, translate);
+	}
+	if (!doc) return [];
+	const cards = [];
+	if (doc.custom_fiche_de_travail) {
+		cards.push({
+			doctype: "Fiche de travail",
+			docname: doc.custom_fiche_de_travail,
+			title: doc.custom_fiche_de_travail,
+			header_label: translate("Fiche de travail"),
+		});
+	}
+	if (doc.custom_visite_technique) {
+		cards.push({
+			doctype: "Visite Technique",
+			docname: doc.custom_visite_technique,
+			title: doc.custom_visite_technique,
+			header_label: translate("Visite technique"),
+		});
+	}
+	return cards.length ? [{ label: translate("Interventions"), cards }] : [];
+}
+
 frappe.views.calendar["Event"] = {
 	field_map: {
 		start: "starts_on",
 		end: "ends_on",
-		// `name` = document Event. L'id FullCalendar unique est posé après
-		// prepare_events (`calendar_instance_id`) pour pouvoir afficher N blocs.
+		// `name` = document Event. Un bloc par Event : l'id FullCalendar reste ce name,
+		// pour que le popover Dokos charge le bon document.
 		id: "name",
 		allDay: "all_day",
 		title: "subject",
@@ -19,6 +48,7 @@ frappe.views.calendar["Event"] = {
 		secondary_status: "status",
 		custom_employé: "custom_employé",
 	},
+	get_event_popup_sections: eventPopupSections,
 	secondary_status_color: {
 		Public: "white",
 		Private: "white",
@@ -29,9 +59,13 @@ frappe.views.calendar["Event"] = {
 			weekends: false,
 			eventClassNames: function (arg) {
 				const api = frappe.vt_cal_employees;
-				if (!api || !api.event_employee) return [];
-				const emp = api.event_employee(arg.event);
-				return api.is_visible(emp) ? [] : ["vt-cal-hidden"];
+				if (!api || !api.is_visible) return [];
+				const emps = api.event_employees ? api.event_employees(arg.event) : [];
+				const names = emps.length
+					? emps
+					: [api.event_employee ? api.event_employee(arg.event) : ""];
+				const visible = names.some((name) => api.is_visible(name || ""));
+				return visible ? [] : ["vt-cal-hidden"];
 			},
 		},
 		frappe.vt && frappe.vt.calendar_employees && frappe.vt.calendar_employees.calendarLayoutOptions
@@ -181,6 +215,47 @@ frappe.provide("frappe.vt");
 			}
 		}
 		return "";
+	}
+
+	function eventEmployees(ev) {
+		if (empHelpers().eventEmployees) return empHelpers().eventEmployees(ev);
+		if (!ev) return [];
+		if (ev.event && ev.event !== ev) return eventEmployees(ev.event);
+		const bags = [ev, ev.extendedProps, ev.extendedProps && ev.extendedProps.extendedProps];
+		if (ev._def && ev._def.extendedProps) bags.push(ev._def.extendedProps);
+		for (const bag of bags) {
+			if (!bag || !Array.isArray(bag.vt_employees)) continue;
+			const ids = [];
+			bag.vt_employees.forEach((value) => {
+				const text = String(value || "").trim();
+				if (text && ids.indexOf(text) === -1) ids.push(text);
+			});
+			return ids;
+		}
+		const one = eventEmployee(ev);
+		return one ? [one] : [];
+	}
+
+	function listVisible(emps) {
+		if (!emps || !emps.length) return isVisible("");
+		return emps.some((name) => isVisible(name));
+	}
+
+	function employeesOnElement(el) {
+		const raw = el && el.dataset && el.dataset.vtEmployees;
+		if (raw) {
+			try {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed)) {
+					return parsed.map((value) => String(value || "").trim()).filter(Boolean);
+				}
+			} catch (_e) {
+				/* dataset illisible : repli ci-dessous */
+			}
+		}
+		const key = (el && el.dataset && el.dataset.vtEmployee) || NONE;
+		if (!key || key === NONE) return [];
+		return [key];
 	}
 
 	function serializeCalendarDate(value) {
@@ -339,9 +414,10 @@ frappe.provide("frappe.vt");
 
 	function markEventEl(info) {
 		if (!info || !info.el) return;
-		const emp = eventEmployee(info.event);
-		info.el.dataset.vtEmployee = empKey(emp);
-		info.el.classList.toggle("vt-cal-hidden", !isVisible(emp));
+		const emps = eventEmployees(info.event);
+		info.el.dataset.vtEmployees = JSON.stringify(emps);
+		info.el.dataset.vtEmployee = emps[0] ? empKey(emps[0]) : NONE;
+		info.el.classList.toggle("vt-cal-hidden", !listVisible(emps));
 		const name = eventDocName(info.event);
 		rewriteEventLinks(info.el, name);
 		requestAnimationFrame(() => rewriteEventLinks(info.el, name));
@@ -362,9 +438,7 @@ frappe.provide("frappe.vt");
 			const $root = cal.$wrapper || (cal.list_view && cal.list_view.$result);
 			if ($root && $root.length) {
 				$root.find(".fc-event").each(function () {
-					const key = this.dataset.vtEmployee || NONE;
-					const emp = key === NONE ? "" : key;
-					this.classList.toggle("vt-cal-hidden", !isVisible(emp));
+					this.classList.toggle("vt-cal-hidden", !listVisible(employeesOnElement(this)));
 				});
 			}
 		} finally {
@@ -673,15 +747,6 @@ frappe.provide("frappe.vt");
 		renderFilter();
 	}
 
-	function openEventForm(name) {
-		const doc = eventDocName(name);
-		if (!doc) return false;
-		if (!frappe.model || !frappe.model.can_read || frappe.model.can_read("Event")) {
-			frappe.set_route("Form", "Event", doc);
-		}
-		return true;
-	}
-
 	function patchSetRoute() {
 		if (!frappe.set_route || frappe.set_route.__vt_event_name_patched) return;
 		const orig = frappe.set_route;
@@ -885,15 +950,16 @@ frappe.provide("frappe.vt");
 						if (name) d.name = name;
 						if (d.calendar_instance_id) {
 							d.id = d.calendar_instance_id;
+						} else if (name) {
+							d.id = name;
 						}
-						if (name) {
-							d.url = eventFormHref(name);
-						}
-						const emp = eventEmployee(d);
-						d.custom_employé = emp;
+						const emps = eventEmployees(d);
+						d.vt_employees = emps;
+						d.custom_employé = emps[0] || "";
 						d.extendedProps = Object.assign({}, d.extendedProps, {
-							custom_employé: emp,
-							calendar_instance_id: d.calendar_instance_id || d.id,
+							custom_employé: d.custom_employé,
+							vt_employees: emps,
+							calendar_instance_id: d.calendar_instance_id || "",
 							name: name || d.name,
 						});
 					}
@@ -938,18 +1004,9 @@ frappe.provide("frappe.vt");
 					markEventEl(info);
 					paintSolidEventElement(info);
 				};
-				const prevClick = this.cal_options.eventClick;
-				this.cal_options.eventClick = (info) => {
-					const name = eventDocName(info);
-					if (name) {
-						if (info && info.jsEvent && typeof info.jsEvent.preventDefault === "function") {
-							info.jsEvent.preventDefault();
-						}
-						openEventForm(name);
-						return;
-					}
-					if (typeof prevClick === "function") return prevClick.call(this, info);
-				};
+				// Pas d'eventClick ici : le popover Dokos (EventPopupManager) est
+				// le seul handler. Un second handler naviguait vers le formulaire
+				// et masquait la fiche de travail, surtout sur mobile.
 				const prevDatesSet = this.cal_options.datesSet;
 				this.cal_options.datesSet = (info) => {
 					if (typeof prevDatesSet === "function") prevDatesSet.call(this, info);
@@ -1007,6 +1064,7 @@ frappe.provide("frappe.vt");
 
 	frappe.vt_cal_employees.is_visible = isVisible;
 	frappe.vt_cal_employees.event_employee = eventEmployee;
+	frappe.vt_cal_employees.event_employees = eventEmployees;
 	frappe.vt_cal_employees.event_doc_name = eventDocName;
 	frappe.vt_cal_employees.event_form_href = eventFormHref;
 	frappe.vt_cal_employees.rewrite_update_args = rewriteUpdateArgs;

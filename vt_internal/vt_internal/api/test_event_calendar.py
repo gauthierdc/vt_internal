@@ -22,6 +22,7 @@ UNASSIGNED_LABEL = _MOD.UNASSIGNED_LABEL
 _as_date_param = _MOD._as_date_param
 _sanitize_filters = _MOD._sanitize_filters
 _safe_get_events = _MOD._safe_get_events
+CALENDAR_FIELD_MAP = _MOD.CALENDAR_FIELD_MAP
 
 
 class TestBuildEmployeeRows(unittest.TestCase):
@@ -102,18 +103,41 @@ class TestBuildEmployeeRows(unittest.TestCase):
 			[["Event", "status", "=", "Open"]],
 		)
 
-	def test_safe_get_events_retries_without_filters(self):
+	def test_safe_get_events_passes_field_map_and_retries_without_filters(self):
 		calls = []
 
-		def fake_get_events(start, end, filters=None):
-			calls.append(filters)
+		def fake_get_events(start, end, filters=None, field_map=None):
+			calls.append({"filters": filters, "field_map": field_map})
 			if filters:
 				raise RuntimeError("bad filters")
 			return [{"custom_employé": "EMP-1"}]
 
 		events = _safe_get_events(fake_get_events, "2026-09-08", "2026-09-14", [["Event", "x", "=", "y"]])
 		self.assertEqual(events[0]["custom_employé"], "EMP-1")
-		self.assertEqual(calls, [[["Event", "x", "=", "y"]], None])
+		self.assertEqual(calls[0]["filters"], [["Event", "x", "=", "y"]])
+		self.assertIsNone(calls[1]["filters"])
+		self.assertEqual(calls[0]["field_map"], CALENDAR_FIELD_MAP)
+		self.assertEqual(calls[1]["field_map"], CALENDAR_FIELD_MAP)
+		self.assertIn("starts_on", CALENDAR_FIELD_MAP.values())
+
+	def test_one_event_counts_once_per_assigned_employee(self):
+		events = [
+			{
+				"name": "EV03634",
+				"vt_employees": ["EMP-001", "EMP-002"],
+				"custom_employé": "EMP-001",
+				"color": "#111111",
+			}
+		]
+		details = {
+			"EMP-001": {"employee_name": "Ahmed", "custom_couleur": "#111111"},
+			"EMP-002": {"employee_name": "Solène", "custom_couleur": "#222222"},
+		}
+		rows = build_employee_rows(events, details)
+		by_name = {r["name"]: r for r in rows}
+		self.assertEqual(set(by_name), {"EMP-001", "EMP-002"})
+		self.assertEqual(by_name["EMP-001"]["event_count"], 1)
+		self.assertEqual(by_name["EMP-002"]["event_count"], 1)
 
 	def test_split_instances_count_for_each_employee(self):
 		# Un Event Ahmed+Solène arrive déjà en 2 blocs (même name, employés distincts).

@@ -11,6 +11,9 @@ import {
 	employeesFromEvents,
 	EVENT_CALENDAR_PAGE_CLASS,
 	eventEmployee,
+	eventEmployees,
+	eventIsVisible,
+	eventPopupSections,
 	hideEventCalendarListSidebar,
 	isEventCalendarRoute,
 	isMobileCalendarViewport,
@@ -161,6 +164,52 @@ test("asEmployeeRows ignores non-array API payloads", () => {
 	assert.deepEqual(asEmployeeRows(null), []);
 });
 
+test("eventEmployees lists every assignee and eventIsVisible keeps the block if one remains", () => {
+	const ev = { extendedProps: { vt_employees: ["Alice", "Bob"], custom_employé: "Alice" } };
+	assert.deepEqual(eventEmployees(ev), ["Alice", "Bob"]);
+	const hidden = new Set(["Alice"]);
+	assert.equal(
+		eventIsVisible(ev, (name) => !hidden.has(name || "")),
+		true
+	);
+	hidden.add("Bob");
+	assert.equal(
+		eventIsVisible(ev, (name) => !hidden.has(name || "")),
+		false
+	);
+	assert.deepEqual(eventEmployees({ custom_employé: "Alice" }), ["Alice"]);
+});
+
+test("employeesFromEvents counts one multi-employee event once per person", () => {
+	const rows = employeesFromEvents(null, [
+		{
+			id: "EV03634",
+			extendedProps: { vt_employees: ["Alice", "Bob"] },
+			backgroundColor: "#abc",
+		},
+	]);
+	const byName = Object.fromEntries(rows.map((row) => [row.name, row]));
+	assert.equal(byName.Alice.event_count, 1);
+	assert.equal(byName.Bob.event_count, 1);
+});
+
+test("eventPopupSections links the fiche de travail and the visite", () => {
+	const sections = eventPopupSections(
+		{ custom_fiche_de_travail: "FT-1", custom_visite_technique: "VT-9" },
+		(text) => text
+	);
+	assert.equal(sections.length, 1);
+	assert.equal(sections[0].label, "Interventions");
+	assert.deepEqual(
+		sections[0].cards.map((card) => [card.doctype, card.docname]),
+		[
+			["Fiche de travail", "FT-1"],
+			["Visite Technique", "VT-9"],
+		]
+	);
+	assert.deepEqual(eventPopupSections({ subject: "sans lien" }), []);
+});
+
 test("stampPreparedEvent keeps custom_employé on the event and in extendedProps", () => {
 	const stamped = stampPreparedEvent({
 		name: "EV-1",
@@ -172,7 +221,19 @@ test("stampPreparedEvent keeps custom_employé on the event and in extendedProps
 	assert.equal(stamped.custom_employé, "Elmedhi Chaoui");
 	assert.equal(stamped.extendedProps.custom_employé, "Elmedhi Chaoui");
 	assert.equal(stamped.extendedProps.name, "EV-1");
+	assert.equal(stamped.extendedProps.vt_employees[0], "Elmedhi Chaoui");
+	assert.equal(stamped.url, undefined);
 	assert.equal(eventEmployee(stamped), "Elmedhi Chaoui");
+});
+
+test("stampPreparedEvent does not turn the block into a link", () => {
+	const stamped = stampPreparedEvent(
+		{ name: "EV03634", custom_employé: "EMP-1", vt_employees: ["EMP-1", "EMP-2"] },
+		{ eventFormHref: () => "/app/event/EV03634" }
+	);
+	assert.equal(stamped.url, undefined);
+	assert.equal(stamped.id, "EV03634");
+	assert.deepEqual(stamped.vt_employees, ["EMP-1", "EMP-2"]);
 });
 
 test("isEventCalendarRoute accepts List/Event/Calendar only", () => {
