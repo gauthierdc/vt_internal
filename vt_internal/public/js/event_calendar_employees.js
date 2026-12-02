@@ -243,6 +243,134 @@ export function stampPreparedEvent(d, options = {}) {
 	return d;
 }
 
+/**
+ * Un burst de get_calendar_employees (datesSet + bind + refetch) ne part
+ * qu'une fois par plage. "schedule" = armer le fetch, "skip" = déjà en cours
+ * ou déjà reçu pour cette clé.
+ */
+export function planCalendarEmployeeFetch(book, rangeKey) {
+	if (!book || !rangeKey) return "skip";
+	if (
+		book.fetchedKey === rangeKey ||
+		book.inflightKey === rangeKey ||
+		book.queuedKey === rangeKey
+	) {
+		return "skip";
+	}
+	return "schedule";
+}
+
+export function beginCalendarEmployeeFetch(book, rangeKey) {
+	if (!book || !rangeKey) return false;
+	if (book.fetchedKey === rangeKey || book.inflightKey === rangeKey) return false;
+	book.queuedKey = "";
+	book.inflightKey = rangeKey;
+	return true;
+}
+
+export function finishCalendarEmployeeFetch(book, rangeKey, ok) {
+	if (!book) return;
+	if (book.inflightKey === rangeKey) book.inflightKey = "";
+	if (ok) book.fetchedKey = rangeKey;
+}
+
+/**
+ * Ferme le popover Dokos (`.evp`) et les sections laissées dans le DOM
+ * (`.evp-section`, parfois `hidden`) quand on quitte le calendrier.
+ */
+/**
+ * Sur un téléphone, FullCalendar met les blocs du même créneau côte à côte.
+ * Cinq employés dépassent le bord droit. On les empile, pleine largeur,
+ * dans la hauteur du créneau (au moins 22px chacun).
+ */
+export function stackTimeGridHarnesses(harnesses) {
+	if (!Array.isArray(harnesses) || harnesses.length < 2) return 0;
+	const MIN = 22;
+	const groups = new Map();
+	harnesses.forEach((harness) => {
+		if (!harness || typeof harness.getBoundingClientRect !== "function" || !harness.style) return;
+		const rect = harness.getBoundingClientRect();
+		const key = String(Math.round(rect.top));
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push({ harness, rect });
+	});
+	let changed = 0;
+	groups.forEach((group) => {
+		if (group.length < 2) return;
+		const top = Math.min(...group.map((item) => item.rect.top));
+		const bottom = Math.max(...group.map((item) => item.rect.bottom));
+		const slice = Math.max(MIN, (bottom - top) / group.length);
+		const parent = group[0].harness.parentElement;
+		const origin =
+			parent && typeof parent.getBoundingClientRect === "function"
+				? parent.getBoundingClientRect().top
+				: top;
+		group.forEach((item, index) => {
+			const style = item.harness.style;
+			style.left = "0px";
+			style.right = "0px";
+			style.width = "100%";
+			style.insetInlineStart = "0px";
+			style.insetInlineEnd = "0px";
+			style.top = `${top - origin + index * slice}px`;
+			style.bottom = "auto";
+			style.height = `${Math.max(slice - 1, MIN)}px`;
+			changed += 1;
+		});
+	});
+	return changed;
+}
+
+export function stackMobileTimeGrid(root, width) {
+	const viewport = Number(width);
+	if (!root || !Number.isFinite(viewport) || viewport >= 768) return 0;
+	if (typeof root.querySelectorAll !== "function") return 0;
+	let changed = 0;
+	root.querySelectorAll(".fc-timegrid-col-events").forEach((col) => {
+		const harnesses = Array.from(col.querySelectorAll(".fc-timegrid-event-harness"));
+		changed += stackTimeGridHarnesses(harnesses);
+	});
+	return changed;
+}
+
+export function dismissEventPopovers(root) {
+	if (!root || typeof root.querySelectorAll !== "function") return 0;
+	let nodes = [];
+	try {
+		nodes = Array.from(root.querySelectorAll(".evp, .evp-section"));
+	} catch (_e) {
+		return 0;
+	}
+	const seen = new Set();
+	nodes.forEach((el) => {
+		if (!el || seen.has(el)) return;
+		seen.add(el);
+		const host = typeof el.closest === "function" ? el.closest(".evp") : null;
+		const pop = (host && host._evpPopover) || el._evpPopover;
+		if (pop && typeof pop.destroy === "function") {
+			try {
+				pop.destroy();
+			} catch (_e) {
+				/* déjà détruit */
+			}
+		} else if (pop && typeof pop.close === "function") {
+			try {
+				pop.close();
+			} catch (_e) {
+				/* déjà fermé */
+			}
+		}
+		if (typeof el.remove === "function") {
+			try {
+				el.remove();
+			} catch (_e) {
+				/* nœud déjà retiré */
+			}
+		}
+	});
+	return seen.size;
+}
+
 export function eventPopupSections(doc, translate) {
 	const __t = typeof translate === "function" ? translate : (text) => text;
 	if (!doc || typeof doc !== "object") return [];
@@ -363,6 +491,12 @@ export function attachCalendarEmployeeHelpers(target) {
 	dest.calendarLayoutOptions = calendarLayoutOptions;
 	dest.applyEventCalendarPageClass = applyEventCalendarPageClass;
 	dest.hideEventCalendarListSidebar = hideEventCalendarListSidebar;
+	dest.planCalendarEmployeeFetch = planCalendarEmployeeFetch;
+	dest.beginCalendarEmployeeFetch = beginCalendarEmployeeFetch;
+	dest.finishCalendarEmployeeFetch = finishCalendarEmployeeFetch;
+	dest.stackTimeGridHarnesses = stackTimeGridHarnesses;
+	dest.stackMobileTimeGrid = stackMobileTimeGrid;
+	dest.dismissEventPopovers = dismissEventPopovers;
 	dest.EVENT_CALENDAR_PAGE_CLASS = EVENT_CALENDAR_PAGE_CLASS;
 	return dest;
 }

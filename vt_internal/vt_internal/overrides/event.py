@@ -20,7 +20,8 @@ from frappe.model.db_query import DatabaseQuery
 from frappe.utils import get_datetime, getdate
 
 from vt_internal.vt_internal.utils.event_employees import (
-	annotate_calendar_events,
+	descendant_employee_ids,
+	expand_calendar_events,
 	assigned_to_any_sql,
 	child_table_ready,
 	dedupe_event_rows,
@@ -106,7 +107,9 @@ def get_events(
 		user = frappe.session.user
 
 	# Le Link custom_employé est vidé : le filtre employé passe par la table enfant.
-	employee_ids, filters = partition_employee_filters(filters)
+	employee_ids, filters = partition_employee_filters(
+		filters, expand_descendants=_expand_employee_descendants
+	)
 	if employee_ids is not None and not employee_ids:
 		return []
 
@@ -226,12 +229,24 @@ def get_events(
 		else:
 			result.append(event)
 
-	result = _annotate_events_for_calendar(result, only_employees=employee_ids)
+	result = _split_events_for_calendar(result, only_employees=employee_ids)
 	return sorted(result, key=lambda d: d["starts_on"])
 
 
-def _annotate_events_for_calendar(events, only_employees=None):
-	"""1 Event → 1 item. `vt_employees` porte les assignés pour le filtre."""
+def _expand_employee_descendants(root, inclusive):
+	"""Employés du filtre « descendants of (inclusive) » (arbre Employee)."""
+	found = []
+	try:
+		from frappe.utils.nestedset import get_descendants_of
+
+		found = get_descendants_of("Employee", root) or []
+	except Exception:
+		found = []
+	return descendant_employee_ids(root, found, inclusive=inclusive)
+
+
+def _split_events_for_calendar(events, only_employees=None):
+	"""1 Event → N blocs (un par employé), couleur de cet employé."""
 	if not events:
 		return events
 
@@ -277,6 +292,19 @@ def _annotate_events_for_calendar(events, only_employees=None):
 		except Exception:
 			employee_colors = {}
 
-	return annotate_calendar_events(
-		events, employees_by_event, employee_colors, only_employees=only_employees
-	)
+	if only_employees is not None:
+		only = {(emp or "").strip() for emp in only_employees if (emp or "").strip()}
+		kept = []
+		for event in events:
+			name = event.get("name")
+			emps = [emp for emp in (employees_by_event.get(name) or []) if emp in only]
+			legacy = (event.get("custom_employé") or "").strip()
+			if not emps and legacy in only and not employees_by_event.get(name):
+				emps = [legacy]
+			if not emps:
+				continue
+			employees_by_event[name] = emps
+			kept.append(event)
+		events = kept
+
+	return expand_calendar_events(events, employees_by_event, employee_colors)

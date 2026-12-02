@@ -1,14 +1,38 @@
-// Le popover natif Dokos (EventPopupManager) est le seul handler de clic
-// sur un événement du calendrier. L'ancien drawer s'ouvrait en même temps
-// et, sur mobile, empêchait d'atteindre la fiche de travail.
-//
-// Ce fichier ne fait plus que nettoyer un id d'instance `EV::date::employé`
-// si une vieille route en contient encore un.
+// Drawer latéral du calendrier Event (comportement d'avant le popover Dokos).
+// Le clic n'est pas capturé ici : event_calendar.js remplace eventClick et
+// neutralise EventPopupManager.addEventPopup avant le rendu. Un seul handler,
+// y compris au toucher, sans course avec le popover.
 
+import { createApp, reactive } from "vue";
+import EventDrawer from "./planning/EventDrawer.vue";
+import { dismissEventPopovers } from "./event_calendar_employees.js";
 import { attachVtEventNameHelpers, eventDocName } from "./event_doc_name.js";
 
 frappe.provide("frappe.vt");
 attachVtEventNameHelpers(frappe.vt);
+
+const store = reactive({ eventId: null, title: "", nonce: 0, closeNonce: 0 });
+
+function openDrawer(name, title) {
+	store.eventId = eventDocName(name);
+	store.title = title || "";
+	store.nonce += 1;
+}
+
+function closeDrawer() {
+	store.closeNonce += 1;
+	if (typeof document !== "undefined") dismissEventPopovers(document);
+}
+
+function mountDrawer() {
+	if (typeof document === "undefined" || document.getElementById("vt-event-drawer-root")) return;
+	const root = document.createElement("div");
+	root.id = "vt-event-drawer-root";
+	document.body.appendChild(root);
+	const app = createApp(EventDrawer, { store });
+	if (typeof window.SetVueGlobals === "function") window.SetVueGlobals(app);
+	app.mount(root);
+}
 
 function patchSetRoute() {
 	if (!frappe.set_route || frappe.set_route.__vt_event_name_patched) return;
@@ -28,13 +52,27 @@ function patchSetRoute() {
 				}
 			}
 		}
-		return orig.apply(this, args);
+		const result = orig.apply(this, args);
+		closeDrawer();
+		return result;
 	};
 	frappe.set_route.__vt_event_name_patched = true;
 }
 
-if (frappe.after_ajax) {
-	frappe.after_ajax(patchSetRoute);
-} else {
+function bootPopup() {
+	mountDrawer();
 	patchSetRoute();
+	if (frappe.router && typeof frappe.router.on === "function" && !bootPopup.routed) {
+		bootPopup.routed = true;
+		frappe.router.on("change", () => closeDrawer());
+	}
+}
+
+frappe.vt.open_event_drawer = openDrawer;
+frappe.vt.close_event_drawer = closeDrawer;
+
+if (frappe.after_ajax) {
+	frappe.after_ajax(bootPopup);
+} else {
+	bootPopup();
 }

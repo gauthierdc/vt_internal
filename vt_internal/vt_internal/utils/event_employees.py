@@ -283,9 +283,27 @@ def _parse_json_like(value):
 		return value
 
 
-def _ids_from_employee_op(operator, value):
-	"""Ids pour `=` / `in`. None si l'opérateur n'est pas un filtre d'égalité."""
-	op = str(operator or "").lower()
+def descendant_employee_ids(root, descendants, inclusive=True):
+	"""Racine + descendants, sans doublon. `descendants` vient du nested set."""
+	root = (root or "").strip()
+	names = []
+	for item in descendants or []:
+		text = (item or "").strip() if isinstance(item, str) else str(item or "").strip()
+		if text and text != root and text not in names:
+			names.append(text)
+	if inclusive and root:
+		return [root] + names
+	return names
+
+
+def _ids_from_employee_op(operator, value, expand_descendants=None):
+	"""Ids pour `=` / `in` / `descendants of (inclusive)`.
+
+	None si l'opérateur n'est pas un filtre d'égalité (on le laisse à Frappe).
+	`expand_descendants(root, inclusive)` résout l'arbre Employee. Sans lui,
+	la forme inclusive retombe sur la racine seule.
+	"""
+	op = str(operator or "").lower().strip()
 	if op == "=":
 		text = str(value).strip() if value is not None else ""
 		return [text] if text else []
@@ -295,6 +313,14 @@ def _ids_from_employee_op(operator, value):
 		if not isinstance(value, (list, tuple)):
 			return []
 		return [str(part).strip() for part in value if str(part).strip()]
+	if op in ("descendants of", "descendants of (inclusive)"):
+		text = str(value).strip() if value is not None else ""
+		if not text:
+			return []
+		inclusive = "inclusive" in op
+		if expand_descendants:
+			return [emp for emp in expand_descendants(text, inclusive) if emp]
+		return [text] if inclusive else []
 	return None
 
 
@@ -319,7 +345,7 @@ def _employee_filter_parts(row):
 	return None
 
 
-def partition_employee_filters(filters):
+def partition_employee_filters(filters, expand_descendants=None):
 	"""Sépare le filtre employé du reste envoyé par le calendrier.
 
 	Retourne `(employee_ids, remaining)`.
@@ -338,10 +364,19 @@ def partition_employee_filters(filters):
 			if fieldname not in _EMPLOYEE_FILTER_FIELDS:
 				remaining[fieldname] = value
 				continue
-			if isinstance(value, (list, tuple)) and value and str(value[0]).lower() in ("=", "in", "!=", "not in"):
-				found = _ids_from_employee_op(value[0], value[1] if len(value) > 1 else None)
+			if isinstance(value, (list, tuple)) and value and str(value[0]).lower().strip() in (
+				"=",
+				"in",
+				"!=",
+				"not in",
+				"descendants of",
+				"descendants of (inclusive)",
+			):
+				found = _ids_from_employee_op(
+					value[0], value[1] if len(value) > 1 else None, expand_descendants
+				)
 			else:
-				found = _ids_from_employee_op("=", value)
+				found = _ids_from_employee_op("=", value, expand_descendants)
 			if found is None:
 				remaining[fieldname] = value
 				continue
@@ -356,7 +391,7 @@ def partition_employee_filters(filters):
 		if parts is None:
 			remaining.append(list(row) if isinstance(row, tuple) else row)
 			continue
-		found = _ids_from_employee_op(parts[0], parts[1])
+		found = _ids_from_employee_op(parts[0], parts[1], expand_descendants)
 		if found is None:
 			remaining.append(list(row) if isinstance(row, tuple) else row)
 			continue
@@ -421,7 +456,7 @@ def expand_calendar_events(events, employees_by_event, employee_colors=None):
 	"""Duplique chaque Event en N items d'affichage (1 par employé).
 
 	Conservé pour les appelants qui veulent encore une ligne par employé.
-	Le calendrier Desk utilise `annotate_calendar_events` (une ligne).
+	Le calendrier Desk rappelle `expand_calendar_events` (un bloc par employé).
 
 	`employees_by_event` : {event_name: [employee_id, ...]}.
 	Sans employé (ni table, ni Link) → un item « Sans employé ».

@@ -130,6 +130,13 @@ const linkedLabel = computed(() => {
 	return d.fdt ? __("Fiche de travail") : d.vt ? __("Visite technique") : __("Lié");
 });
 
+watch(
+	() => props.store && props.store.closeNonce,
+	(nonce) => {
+		if (nonce) open.value = false;
+	}
+);
+
 // Ouverture pilotée par le store (store.eventId + store.nonce)
 watch(
 	() => props.store && props.store.nonce,

@@ -94,6 +94,7 @@ frappe.provide("frappe.vt");
 		rangeKey: "",
 		applying: false,
 		menuOpen: false,
+		employeeFetch: { fetchedKey: "", inflightKey: "", queuedKey: "", timer: null },
 	};
 
 	function helpers() {
@@ -616,20 +617,40 @@ frappe.provide("frappe.vt");
 		const args = { start, end };
 		if (filters.length) args.filters = filters;
 
-		frappe.call({
-			method: METHOD,
-			args,
-			callback: (r) => {
-				if (r && r.exc) {
+		const book = state.employeeFetch;
+		const plan = empHelpers().planCalendarEmployeeFetch;
+		const decision = typeof plan === "function" ? plan(book, rangeKey) : book.fetchedKey === rangeKey ? "skip" : "schedule";
+		if (decision !== "schedule") return;
+		book.queuedKey = rangeKey;
+		if (book.timer) clearTimeout(book.timer);
+		book.timer = setTimeout(() => {
+			book.timer = null;
+			const begin = empHelpers().beginCalendarEmployeeFetch;
+			const started = typeof begin === "function" ? begin(book, rangeKey) : true;
+			if (!started) return;
+			const finish = empHelpers().finishCalendarEmployeeFetch;
+			const done = (ok) => {
+				if (typeof finish === "function") finish(book, rangeKey, ok);
+				else if (ok) book.fetchedKey = rangeKey;
+			};
+			frappe.call({
+				method: METHOD,
+				args,
+				callback: (r) => {
+					const failed = Boolean(r && r.exc);
+					done(!failed);
+					if (failed) {
+						resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
+						return;
+					}
+					applyApiOrFallback(cal, rangeKey, asEmployeeRows(r && r.message));
+				},
+				error: () => {
+					done(false);
 					resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
-					return;
-				}
-				applyApiOrFallback(cal, rangeKey, asEmployeeRows(r && r.message));
-			},
-			error: () => {
-				resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
-			},
-		});
+				},
+			});
+		}, 40);
 	}
 
 	function filterHost(cal) {
@@ -719,16 +740,15 @@ frappe.provide("frappe.vt");
 			cal.__vt_layout_resize = () => {
 				applyCalendarChrome(true);
 				applyCalendarHeight(cal);
+				const stack = empHelpers().stackMobileTimeGrid;
+				if (typeof stack === "function") stack(document, window.innerWidth);
 			};
 			$(window).on("resize.vt-event-calendar", frappe.utils && frappe.utils.debounce
 				? frappe.utils.debounce(cal.__vt_layout_resize, 200)
 				: cal.__vt_layout_resize);
 		}
-		// eventsSet n'est branché qu'une fois, via cal_options dans setup_options.
-		// fc.on("eventsSet") en plus rappelait le même traitement une deuxième fois.
-		if (typeof fc.on === "function") {
-			fc.on("datesSet", (info) => refreshEmployees(cal, info));
-		}
+		// datesSet est déjà branché dans setup_options. Un second fc.on("datesSet")
+		// relançait get_calendar_employees à chaque affichage.
 		const view = fc.view || (typeof fc.getView === "function" && fc.getView());
 		if (view && (view.activeStart || view.activeEnd)) {
 			refreshEmployees(cal, { start: view.activeStart, end: view.activeEnd });
@@ -998,15 +1018,26 @@ frappe.provide("frappe.vt");
 				const layout = calendarLayoutOptions(window.innerWidth);
 				this.cal_options.height = layout.height;
 				this.cal_options.expandRows = layout.expandRows;
+				// Dokos branche le popover dans eventDidMount via this.addEventPopup.
+				// On le neutralise avant le rendu : aucun listener de clic natif,
+				// donc pas de course avec le drawer (desktop, tap, focusin).
+				this.addEventPopup = function vtDisabledEventPopover() {};
+				this.removeEventPopup = function vtDisabledEventPopover() {};
 				const prevMount = this.cal_options.eventDidMount;
 				this.cal_options.eventDidMount = (info) => {
 					if (typeof prevMount === "function") prevMount.call(this, info);
 					markEventEl(info);
 					paintSolidEventElement(info);
 				};
-				// Pas d'eventClick ici : le popover Dokos (EventPopupManager) est
-				// le seul handler. Un second handler naviguait vers le formulaire
-				// et masquait la fiche de travail, surtout sur mobile.
+				this.cal_options.eventClick = (info) => {
+					const name = eventDocName(info && (info.event || info));
+					if (!name) return;
+					const jsEvent = info && info.jsEvent;
+					if (jsEvent && typeof jsEvent.preventDefault === "function") jsEvent.preventDefault();
+					const title = (info.event && info.event.title) || "";
+					const open = frappe.vt && frappe.vt.open_event_drawer;
+					if (typeof open === "function") open(name, title);
+				};
 				const prevDatesSet = this.cal_options.datesSet;
 				this.cal_options.datesSet = (info) => {
 					if (typeof prevDatesSet === "function") prevDatesSet.call(this, info);
@@ -1017,6 +1048,12 @@ frappe.provide("frappe.vt");
 					if (typeof prevEventsSet === "function") prevEventsSet.call(this, events);
 					syncEmployeesFromEvents(this, events);
 					applyVisibility();
+					const stack = () => {
+						const fn = empHelpers().stackMobileTimeGrid;
+						if (typeof fn === "function") fn(document, window.innerWidth);
+					};
+					if (typeof requestAnimationFrame === "function") requestAnimationFrame(stack);
+					else stack();
 				};
 			};
 		}
