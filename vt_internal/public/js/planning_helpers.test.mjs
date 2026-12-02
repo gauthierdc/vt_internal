@@ -268,8 +268,8 @@ test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient
   );
 });
 
-test("A laisse un bloc plein par employé, B raye le créneau sans fond blanc", () => {
-  assert.equal(GROUP_SAME_SLOT_BLOCKS, false);
+test("B est le défaut : un bloc rayé par événement, A reste le repli", () => {
+  assert.equal(GROUP_SAME_SLOT_BLOCKS, true);
   const morning = [
     {
       name: "EV-AM",
@@ -290,15 +290,16 @@ test("A laisse un bloc plein par employé, B raye le créneau sans fond blanc", 
       color: "#1e88e5",
     },
   ];
+  const shown = blocksForDisplay(morning);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].grouped, true);
   const alone = blocksForDisplay(morning, { group: false });
   assert.equal(alone.length, 2);
   const solid = alone.map((block) => toCalendarEvent(block));
   assert.equal(solid[0].backgroundColor, "#e53935");
   assert.equal(solid[1].backgroundColor, "#1e88e5");
   assert.equal(solid[0].extendedProps.stripe || "", "");
-  const striped = toCalendarEvent(
-    blocksForDisplay(morning, { group: true })[0]
-  );
+  const striped = toCalendarEvent(shown[0]);
   assert.equal(striped.extendedProps.grouped, true);
   assert.equal(striped.extendedProps.people.length, 2);
   assert.match(

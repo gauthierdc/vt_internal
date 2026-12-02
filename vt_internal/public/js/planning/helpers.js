@@ -10,11 +10,10 @@ const DEFAULT_EVENT_COLOR = "#ffee00";
 
 /**
  * Affichage d'un Event à plusieurs employés.
+ * true (B, défaut) : un seul bloc par événement, bandes dures de leurs couleurs.
  * false (A) : un bloc plein par employé, côte à côte sur le vrai créneau.
- * true (B) : un seul bloc par événement, fond en bandes dures de leurs couleurs.
- * Pour basculer après choix : passer cette constante à true.
  */
-export const GROUP_SAME_SLOT_BLOCKS = false;
+export const GROUP_SAME_SLOT_BLOCKS = true;
 export const GROUPED_FALLBACK_COLOR = "#5c6b7a";
 export const SELECT_LONG_PRESS_MS = 300;
 
