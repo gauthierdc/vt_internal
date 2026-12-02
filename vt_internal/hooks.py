@@ -49,6 +49,8 @@ app_include_js = [
 	"vt_event_popup.bundle.js",
 	# Helpers partagés (vt.timer, vt.photos) + widget de pointage global.
 	"vt_common.bundle.js",
+	# La vue calendrier Event (et son lien) ouvre la page Planning.
+	"planning_redirect.bundle.js",
 ]
 
 # include js, css files in header of web template
