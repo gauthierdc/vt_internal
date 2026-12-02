@@ -6,6 +6,8 @@ Source de vérité : ce fichier (versionné). Les records DB ont été supprimé
 
 import frappe
 
+from vt_internal.vt_internal.responsable_devis import renseigner_responsable_du_devis
+
 
 def before_validate(doc, method=None):
     # --- depuis Server Script « Facture de vente ignore pricing rule » (Before Validate) ---
@@ -45,6 +47,10 @@ def before_insert(doc, method=None):
 
 
 def validate(doc, method=None):
+    # Filet : devis de la ligne, puis commande, puis commande du projet.
+    # Une valeur déjà saisie n'est pas écrasée.
+    renseigner_responsable_du_devis(doc)
+
     # --- depuis Server Script « Compte de produit » (Before Save) ---
     naming_series_for_company = {
         "Vision d'O": 'FV/VO-.FY.',
