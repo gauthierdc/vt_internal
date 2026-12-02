@@ -36,6 +36,8 @@ _EVENT_FIELDS = (
 	"repeat_till",
 	"custom_employé",
 	"custom_company",
+	"custom_fiche_de_travail",
+	"custom_visite_technique",
 )
 
 _WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
@@ -447,6 +449,8 @@ def serialize_block(block, names):
 		"employee_name": detail.get("employee_name") or emp,
 		"status": block.get("status") or "",
 		"event_type": block.get("event_type") or "",
+		"fdt": bool((block.get("custom_fiche_de_travail") or "").strip()),
+		"vt": bool((block.get("custom_visite_technique") or "").strip()),
 		"repeat": _is_repeat(block),
 		"company": block.get("custom_company") or "",
 	}

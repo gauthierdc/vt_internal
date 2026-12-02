@@ -176,6 +176,8 @@ export function toCalendarEvent(block, { canWrite = false } = {}) {
 			repeat,
 			grouped,
 			people,
+			fdt: Boolean(block.fdt),
+			vt: Boolean(block.vt),
 			color: paint.backgroundColor,
 			company: block.company || "",
 			custom_employé: employee,
@@ -186,6 +188,12 @@ export function toCalendarEvent(block, { canWrite = false } = {}) {
 				: [],
 		},
 	};
+}
+
+/** "form" si ni fiche ni visite, sinon "drawer". Les drapeaux viennent du payload. */
+export function eventClickAction(source) {
+	const bag = source && source.extendedProps ? source.extendedProps : source || {};
+	return bag.fdt || bag.vt ? "drawer" : "form";
 }
 
 export function visibleBlocks(blocks, unchecked, options = {}) {

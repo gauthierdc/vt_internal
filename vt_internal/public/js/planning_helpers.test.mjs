@@ -15,6 +15,7 @@ import {
 import {
   employeeFilterLabel,
   formatFrappeDateTime,
+  eventClickAction,
   groupSameSlotBlocks,
   initialPlanningView,
   loadPlanningState,
@@ -199,6 +200,46 @@ test("la grille couvre au moins 7h-19h et s'étend si un bloc sort de cette plag
       .slotMaxTime,
     "22:00:00"
   );
+});
+
+test("sans fiche ni visite le clic ouvre la fiche Event, sinon le drawer", () => {
+  assert.equal(eventClickAction({ fdt: false, vt: false }), "form");
+  assert.equal(eventClickAction({}), "form");
+  assert.equal(eventClickAction({ fdt: true, vt: false }), "drawer");
+  assert.equal(eventClickAction({ fdt: false, vt: true }), "drawer");
+  const bare = toCalendarEvent({
+    name: "EV-BARE",
+    title: "Note",
+    start: "2026-12-02T09:00:00",
+  });
+  assert.equal(eventClickAction(bare), "form");
+  const linked = toCalendarEvent({
+    name: "EV03627",
+    title: "Pose",
+    start: "2026-12-02T09:00:00",
+    fdt: true,
+  });
+  assert.equal(eventClickAction(linked), "drawer");
+  assert.equal(linked.extendedProps.fdt, true);
+  const grouped = toCalendarEvent(
+    groupSameSlotBlocks([
+      {
+        name: "EV-1",
+        start: "2026-12-02T09:00:00",
+        end: "2026-12-02T10:00:00",
+        employee: "A",
+        vt: true,
+      },
+      {
+        name: "EV-1",
+        start: "2026-12-02T09:00:00",
+        end: "2026-12-02T10:00:00",
+        employee: "B",
+        vt: true,
+      },
+    ])[0]
+  );
+  assert.equal(eventClickAction(grouped), "drawer");
 });
 
 test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient ensuite", () => {

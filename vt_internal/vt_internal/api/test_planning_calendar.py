@@ -148,6 +148,22 @@ class TestPlanningCalendarApi(unittest.TestCase):
 		self.assertEqual(block["employee_name"], "Nora Nedelec")
 		self.assertEqual(block["color"], "#112233")
 
+	def test_fdt_and_vt_flags_travel_with_each_block(self):
+		self._install(
+			[
+				_event(name="EV-FDT", custom_fiche_de_travail="FDT-042", custom_visite_technique=""),
+				_event(name="EV-VT", custom_fiche_de_travail=None, custom_visite_technique="VT-9"),
+				_event(name="EV-BARE", custom_fiche_de_travail="", custom_visite_technique=""),
+			]
+		)
+		by_name = {block["name"]: block for block in self._load()["events"]}
+		self.assertTrue(by_name["EV-FDT"]["fdt"])
+		self.assertFalse(by_name["EV-FDT"]["vt"])
+		self.assertFalse(by_name["EV-VT"]["fdt"])
+		self.assertTrue(by_name["EV-VT"]["vt"])
+		self.assertFalse(by_name["EV-BARE"]["fdt"])
+		self.assertFalse(by_name["EV-BARE"]["vt"])
+
 	def test_child_rows_win_over_legacy_link(self):
 		self._install(
 			[_event(custom_employé="EMP-9")],

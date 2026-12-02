@@ -48,6 +48,7 @@ class PlanningView {
 			persist: () => this.persist(),
 			reload: (start, end) => this.reload(start, end),
 			openEvent: (name, title) => this.openEvent(name, title),
+			openForm: (name) => this.openForm(name),
 			createEvent: (opts) => this.createEvent(opts),
 			moveEvent: (payload) => this.moveEvent(payload),
 		});
@@ -78,6 +79,10 @@ class PlanningView {
 	openEvent(name, title) {
 		const open = frappe.vt && frappe.vt.open_event_drawer;
 		if (typeof open === "function") open(name, title);
+	}
+
+	openForm(name) {
+		frappe.set_route("Form", "Event", name);
 	}
 
 	createEvent(opts) {

@@ -236,6 +236,7 @@ import {
 import { calendarLayoutOptions } from "../event_calendar_employees.js";
 import {
 	PLANNING_MOBILE_MAX_PX,
+	eventClickAction,
 	groupSameSlotBlocks,
 	initialPlanningView,
 	newEventOptions,
@@ -536,7 +537,12 @@ onMounted(() => {
 			if (jsEvent && jsEvent.preventDefault) jsEvent.preventDefault();
 			const event = info && info.event;
 			const name = event && event.extendedProps && event.extendedProps.name;
-			if (name && props.store.openEvent) props.store.openEvent(name, event.title || "");
+			if (!name) return;
+			if (eventClickAction(event) === "form") {
+				if (props.store.openForm) props.store.openForm(name);
+				return;
+			}
+			if (props.store.openEvent) props.store.openEvent(name, event.title || "");
 		},
 		select: openNew,
 		eventDrop: persistMove,
