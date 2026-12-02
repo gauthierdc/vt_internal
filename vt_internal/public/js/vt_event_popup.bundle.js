@@ -2,9 +2,11 @@
 // sur un événement du calendrier. L'ancien drawer s'ouvrait en même temps
 // et, sur mobile, empêchait d'atteindre la fiche de travail.
 //
-// Ce fichier ne fait plus que nettoyer un id d'instance `EV::date::employé`
-// si une vieille route en contient encore un.
+// Ce fichier nettoie un id d'instance `EV::date::employé` si une vieille
+// route en contient encore un, et retire le popover (`.evp` / `.evp-section`)
+// dès que la route change — sinon il reste au-dessus de la fiche.
 
+import { dismissEventPopovers } from "./event_calendar_employees.js";
 import { attachVtEventNameHelpers, eventDocName } from "./event_doc_name.js";
 
 frappe.provide("frappe.vt");
@@ -33,8 +35,31 @@ function patchSetRoute() {
 	frappe.set_route.__vt_event_name_patched = true;
 }
 
-if (frappe.after_ajax) {
-	frappe.after_ajax(patchSetRoute);
-} else {
+function installPopoverDismiss() {
+	if (typeof document === "undefined" || installPopoverDismiss.done) return;
+	installPopoverDismiss.done = true;
+	// Pas au clic (phase capture) : retirer le lien avant le routeur annule
+	// la navigation. On retire le popover dès que la route part.
+	if (frappe.router && typeof frappe.router.on === "function") {
+		frappe.router.on("change", () => dismissEventPopovers(document));
+	}
+	if (!frappe.set_route || frappe.set_route.__vt_popover_dismiss) return;
+	const orig = frappe.set_route;
+	frappe.set_route = function (...args) {
+		const result = orig.apply(this, args);
+		dismissEventPopovers(document);
+		return result;
+	};
+	frappe.set_route.__vt_popover_dismiss = true;
+}
+
+function bootPopup() {
 	patchSetRoute();
+	installPopoverDismiss();
+}
+
+if (frappe.after_ajax) {
+	frappe.after_ajax(bootPopup);
+} else {
+	bootPopup();
 }

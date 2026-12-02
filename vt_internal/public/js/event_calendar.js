@@ -94,6 +94,7 @@ frappe.provide("frappe.vt");
 		rangeKey: "",
 		applying: false,
 		menuOpen: false,
+		employeeFetch: { fetchedKey: "", inflightKey: "", queuedKey: "", timer: null },
 	};
 
 	function helpers() {
@@ -616,20 +617,40 @@ frappe.provide("frappe.vt");
 		const args = { start, end };
 		if (filters.length) args.filters = filters;
 
-		frappe.call({
-			method: METHOD,
-			args,
-			callback: (r) => {
-				if (r && r.exc) {
+		const book = state.employeeFetch;
+		const plan = empHelpers().planCalendarEmployeeFetch;
+		const decision = typeof plan === "function" ? plan(book, rangeKey) : book.fetchedKey === rangeKey ? "skip" : "schedule";
+		if (decision !== "schedule") return;
+		book.queuedKey = rangeKey;
+		if (book.timer) clearTimeout(book.timer);
+		book.timer = setTimeout(() => {
+			book.timer = null;
+			const begin = empHelpers().beginCalendarEmployeeFetch;
+			const started = typeof begin === "function" ? begin(book, rangeKey) : true;
+			if (!started) return;
+			const finish = empHelpers().finishCalendarEmployeeFetch;
+			const done = (ok) => {
+				if (typeof finish === "function") finish(book, rangeKey, ok);
+				else if (ok) book.fetchedKey = rangeKey;
+			};
+			frappe.call({
+				method: METHOD,
+				args,
+				callback: (r) => {
+					const failed = Boolean(r && r.exc);
+					done(!failed);
+					if (failed) {
+						resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
+						return;
+					}
+					applyApiOrFallback(cal, rangeKey, asEmployeeRows(r && r.message));
+				},
+				error: () => {
+					done(false);
 					resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
-					return;
-				}
-				applyApiOrFallback(cal, rangeKey, asEmployeeRows(r && r.message));
-			},
-			error: () => {
-				resolveNames(employeesFromEvents(cal)).then((rows) => applyApiOrFallback(cal, rangeKey, rows));
-			},
-		});
+				},
+			});
+		}, 40);
 	}
 
 	function filterHost(cal) {
@@ -724,11 +745,8 @@ frappe.provide("frappe.vt");
 				? frappe.utils.debounce(cal.__vt_layout_resize, 200)
 				: cal.__vt_layout_resize);
 		}
-		// eventsSet n'est branché qu'une fois, via cal_options dans setup_options.
-		// fc.on("eventsSet") en plus rappelait le même traitement une deuxième fois.
-		if (typeof fc.on === "function") {
-			fc.on("datesSet", (info) => refreshEmployees(cal, info));
-		}
+		// datesSet est déjà branché dans setup_options. Un second fc.on("datesSet")
+		// relançait get_calendar_employees à chaque affichage.
 		const view = fc.view || (typeof fc.getView === "function" && fc.getView());
 		if (view && (view.activeStart || view.activeEnd)) {
 			refreshEmployees(cal, { start: view.activeStart, end: view.activeEnd });

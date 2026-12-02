@@ -243,6 +243,79 @@ export function stampPreparedEvent(d, options = {}) {
 	return d;
 }
 
+/**
+ * Un burst de get_calendar_employees (datesSet + bind + refetch) ne part
+ * qu'une fois par plage. "schedule" = armer le fetch, "skip" = déjà en cours
+ * ou déjà reçu pour cette clé.
+ */
+export function planCalendarEmployeeFetch(book, rangeKey) {
+	if (!book || !rangeKey) return "skip";
+	if (
+		book.fetchedKey === rangeKey ||
+		book.inflightKey === rangeKey ||
+		book.queuedKey === rangeKey
+	) {
+		return "skip";
+	}
+	return "schedule";
+}
+
+export function beginCalendarEmployeeFetch(book, rangeKey) {
+	if (!book || !rangeKey) return false;
+	if (book.fetchedKey === rangeKey || book.inflightKey === rangeKey) return false;
+	book.queuedKey = "";
+	book.inflightKey = rangeKey;
+	return true;
+}
+
+export function finishCalendarEmployeeFetch(book, rangeKey, ok) {
+	if (!book) return;
+	if (book.inflightKey === rangeKey) book.inflightKey = "";
+	if (ok) book.fetchedKey = rangeKey;
+}
+
+/**
+ * Ferme le popover Dokos (`.evp`) et les sections laissées dans le DOM
+ * (`.evp-section`, parfois `hidden`) quand on quitte le calendrier.
+ */
+export function dismissEventPopovers(root) {
+	if (!root || typeof root.querySelectorAll !== "function") return 0;
+	let nodes = [];
+	try {
+		nodes = Array.from(root.querySelectorAll(".evp, .evp-section"));
+	} catch (_e) {
+		return 0;
+	}
+	const seen = new Set();
+	nodes.forEach((el) => {
+		if (!el || seen.has(el)) return;
+		seen.add(el);
+		const host = typeof el.closest === "function" ? el.closest(".evp") : null;
+		const pop = (host && host._evpPopover) || el._evpPopover;
+		if (pop && typeof pop.destroy === "function") {
+			try {
+				pop.destroy();
+			} catch (_e) {
+				/* déjà détruit */
+			}
+		} else if (pop && typeof pop.close === "function") {
+			try {
+				pop.close();
+			} catch (_e) {
+				/* déjà fermé */
+			}
+		}
+		if (typeof el.remove === "function") {
+			try {
+				el.remove();
+			} catch (_e) {
+				/* nœud déjà retiré */
+			}
+		}
+	});
+	return seen.size;
+}
+
 export function eventPopupSections(doc, translate) {
 	const __t = typeof translate === "function" ? translate : (text) => text;
 	if (!doc || typeof doc !== "object") return [];
@@ -363,6 +436,10 @@ export function attachCalendarEmployeeHelpers(target) {
 	dest.calendarLayoutOptions = calendarLayoutOptions;
 	dest.applyEventCalendarPageClass = applyEventCalendarPageClass;
 	dest.hideEventCalendarListSidebar = hideEventCalendarListSidebar;
+	dest.planCalendarEmployeeFetch = planCalendarEmployeeFetch;
+	dest.beginCalendarEmployeeFetch = beginCalendarEmployeeFetch;
+	dest.finishCalendarEmployeeFetch = finishCalendarEmployeeFetch;
+	dest.dismissEventPopovers = dismissEventPopovers;
 	dest.EVENT_CALENDAR_PAGE_CLASS = EVENT_CALENDAR_PAGE_CLASS;
 	return dest;
 }

@@ -21,6 +21,10 @@ import {
 	sanitizeCalendarFilters,
 	serializeCalendarDate,
 	stampPreparedEvent,
+	planCalendarEmployeeFetch,
+	beginCalendarEmployeeFetch,
+	finishCalendarEmployeeFetch,
+	dismissEventPopovers,
 } from "./event_calendar_employees.js";
 
 test("serializeCalendarDate accepts Date, moment-like, ISO and SQL strings", () => {
@@ -330,4 +334,66 @@ test("hideEventCalendarListSidebar closes list overlay and unlocks html scroll",
 	assert.equal(closer.removed, true);
 	assert.equal(root.documentElement.style.overflowY, "");
 	assert.equal(wrapper.classList.added.has("no-list-sidebar"), true);
+});
+
+test("planCalendarEmployeeFetch collapses a burst on the same range", () => {
+	const book = { fetchedKey: "", inflightKey: "", queuedKey: "" };
+	const key = "2026-09-01|2026-09-07|[]";
+	assert.equal(planCalendarEmployeeFetch(book, ""), "skip");
+	assert.equal(planCalendarEmployeeFetch(book, key), "schedule");
+	book.queuedKey = key;
+	assert.equal(planCalendarEmployeeFetch(book, key), "skip");
+	assert.equal(beginCalendarEmployeeFetch(book, key), true);
+	assert.equal(book.inflightKey, key);
+	assert.equal(book.queuedKey, "");
+	assert.equal(planCalendarEmployeeFetch(book, key), "skip");
+	assert.equal(beginCalendarEmployeeFetch(book, key), false);
+	finishCalendarEmployeeFetch(book, key, false);
+	assert.equal(book.inflightKey, "");
+	assert.equal(book.fetchedKey, "");
+	assert.equal(planCalendarEmployeeFetch(book, key), "schedule");
+	assert.equal(beginCalendarEmployeeFetch(book, key), true);
+	finishCalendarEmployeeFetch(book, key, true);
+	assert.equal(book.fetchedKey, key);
+	assert.equal(planCalendarEmployeeFetch(book, key), "skip");
+	assert.equal(planCalendarEmployeeFetch(book, "2026-09-08|2026-09-14|[]"), "schedule");
+});
+
+test("dismissEventPopovers removes the popover and a leftover evp-section", () => {
+	const removed = [];
+	const section = {
+		className: "evp-section",
+		hidden: true,
+		closest() {
+			return null;
+		},
+		remove() {
+			removed.push(this);
+		},
+	};
+	const popover = {
+		className: "popover evp",
+		_evpPopover: {
+			closed: false,
+			close() {
+				this.closed = true;
+			},
+		},
+		closest(sel) {
+			return sel === ".evp" ? this : null;
+		},
+		remove() {
+			removed.push(this);
+		},
+	};
+	const root = {
+		querySelectorAll(sel) {
+			assert.equal(sel, ".evp, .evp-section");
+			return [popover, section];
+		},
+	};
+	assert.equal(dismissEventPopovers(root), 2);
+	assert.equal(popover._evpPopover.closed, true);
+	assert.deepEqual(removed, [popover, section]);
+	assert.equal(dismissEventPopovers(null), 0);
 });
