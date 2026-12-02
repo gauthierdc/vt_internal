@@ -15,9 +15,16 @@ import {
 import {
   employeeFilterLabel,
   formatFrappeDateTime,
+  GROUPED_FALLBACK_COLOR,
+  GROUP_SAME_SLOT_BLOCKS,
+  blocksForDisplay,
+  creationFromPointer,
+  employeeForNewEvent,
   eventClickAction,
   groupSameSlotBlocks,
   initialPlanningView,
+  selectionGestureOptions,
+  stripeBackground,
   loadPlanningState,
   newEventOptions,
   paintBlockColor,
@@ -221,25 +228,23 @@ test("sans fiche ni visite le clic ouvre la fiche Event, sinon le drawer", () =>
   });
   assert.equal(eventClickAction(linked), "drawer");
   assert.equal(linked.extendedProps.fdt, true);
-  const grouped = toCalendarEvent(
-    groupSameSlotBlocks([
-      {
-        name: "EV-1",
-        start: "2026-12-02T09:00:00",
-        end: "2026-12-02T10:00:00",
-        employee: "A",
-        vt: true,
-      },
-      {
-        name: "EV-1",
-        start: "2026-12-02T09:00:00",
-        end: "2026-12-02T10:00:00",
-        employee: "B",
-        vt: true,
-      },
-    ])[0]
-  );
-  assert.equal(eventClickAction(grouped), "drawer");
+  const pair = groupSameSlotBlocks([
+    {
+      name: "EV-1",
+      start: "2026-12-02T09:00:00",
+      end: "2026-12-02T10:00:00",
+      employee: "A",
+      vt: true,
+    },
+    {
+      name: "EV-1",
+      start: "2026-12-02T09:00:00",
+      end: "2026-12-02T10:00:00",
+      employee: "B",
+      vt: true,
+    },
+  ])[0];
+  assert.equal(eventClickAction(toCalendarEvent(pair)), "drawer");
 });
 
 test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient ensuite", () => {
@@ -263,39 +268,103 @@ test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient
   );
 });
 
-test("un même créneau mobile reste un bloc sur la vraie plage horaire", () => {
-  const people = ["Alice", "Bruno", "Chloé", "David", "Emma"].map(
-    (name, index) => ({
-      name: "EV03627",
-      title: "Pose vitrage — Dupont",
-      start: "2026-12-02T09:00:00",
-      end: "2026-12-02T11:00:00",
-      employee: `EMP-${index + 1}`,
-      employee_name: name,
+test("A laisse un bloc plein par employé, B raye le créneau sans fond blanc", () => {
+  assert.equal(GROUP_SAME_SLOT_BLOCKS, false);
+  const morning = [
+    {
+      name: "EV-AM",
+      title: "Pose",
+      start: "2026-12-02T08:30:00",
+      end: "2026-12-02T12:00:00",
+      employee: "EMP-1",
+      employee_name: "Alice",
       color: "#e53935",
-    })
-  );
-  const grouped = groupSameSlotBlocks(
-    people.concat({
-      name: "EV-LIV",
-      title: "Livraison",
-      start: "2026-12-02T14:00:00",
-      end: "2026-12-02T15:00:00",
+    },
+    {
+      name: "EV-AM",
+      title: "Pose",
+      start: "2026-12-02T08:30:00",
+      end: "2026-12-02T12:00:00",
       employee: "EMP-2",
       employee_name: "Bruno",
       color: "#1e88e5",
-    })
+    },
+  ];
+  const alone = blocksForDisplay(morning, { group: false });
+  assert.equal(alone.length, 2);
+  const solid = alone.map((block) => toCalendarEvent(block));
+  assert.equal(solid[0].backgroundColor, "#e53935");
+  assert.equal(solid[1].backgroundColor, "#1e88e5");
+  assert.equal(solid[0].extendedProps.stripe || "", "");
+  const striped = toCalendarEvent(
+    blocksForDisplay(morning, { group: true })[0]
   );
-  assert.equal(grouped.length, 2);
-  assert.equal(grouped[0].grouped, true);
-  assert.equal(grouped[0].start, "2026-12-02T09:00:00");
-  assert.equal(grouped[0].end, "2026-12-02T11:00:00");
-  assert.equal(grouped[0].people.length, 5);
-  const painted = toCalendarEvent(grouped[0], { canWrite: true });
-  assert.equal(painted.start, "2026-12-02T09:00:00");
-  assert.equal(painted.end, "2026-12-02T11:00:00");
-  assert.equal(painted.extendedProps.grouped, true);
-  assert.equal(painted.extendedProps.name, "EV03627");
+  assert.equal(striped.extendedProps.grouped, true);
+  assert.equal(striped.extendedProps.people.length, 2);
+  assert.match(
+    striped.extendedProps.stripe,
+    /#e53935 0\.0000% 50\.0000%, #1e88e5 50\.0000% 100\.0000%/
+  );
+  assert.notEqual(String(striped.backgroundColor).toLowerCase(), "#ffffff");
+  assert.equal(striped.textColor, "#ffffff");
+  assert.equal(striped.start, "2026-12-02T08:30:00");
+  assert.equal(striped.end, "2026-12-02T12:00:00");
+  assert.equal(stripeBackground([""]), GROUPED_FALLBACK_COLOR);
+  assert.notEqual(GROUPED_FALLBACK_COLOR.toLowerCase(), "#ffffff");
+});
+
+test("un tap mobile crée une heure, un glisser garde l'intervalle, la journée est toute la journée", () => {
+  assert.equal(selectionGestureOptions(390).selectLongPressDelay, 300);
+  assert.equal(selectionGestureOptions(390).selectable, true);
+  assert.equal(selectionGestureOptions(390).tapCreatesHour, true);
+  assert.equal(selectionGestureOptions(1280).selectMinDistance, 0);
+  const start = new Date(2026, 11, 2, 8, 30, 0);
+  const tap = creationFromPointer({
+    start,
+    tap: true,
+    employee: "EMP-1",
+    company: "Verre & Transparence",
+  });
+  assert.equal(tap.starts_on, "2026-12-02 08:30:00");
+  assert.equal(tap.ends_on, "2026-12-02 09:30:00");
+  assert.equal(tap.all_day, 0);
+  assert.equal(tap.custom_employé, "EMP-1");
+  const drag = creationFromPointer({
+    start,
+    end: new Date(2026, 11, 2, 12, 0, 0),
+    tap: false,
+  });
+  assert.equal(drag.ends_on, "2026-12-02 12:00:00");
+  const day = creationFromPointer({ start, allDay: true, tap: true });
+  assert.equal(day.all_day, 1);
+  assert.equal(day.starts_on, "2026-12-02");
+  assert.equal(day.ends_on, "2026-12-03");
+  assert.equal(
+    employeeForNewEvent({
+      mine: true,
+      myEmployee: "EMP-9",
+      rows: [{ name: "EMP-1" }],
+      unchecked: [],
+    }),
+    "EMP-9"
+  );
+  assert.equal(
+    employeeForNewEvent({
+      mine: false,
+      myEmployee: "EMP-9",
+      rows: [{ name: "EMP-1" }, { name: "EMP-2" }],
+      unchecked: ["EMP-2"],
+    }),
+    "EMP-1"
+  );
+  assert.equal(
+    employeeForNewEvent({
+      mine: false,
+      rows: [{ name: "EMP-1" }, { name: "EMP-2" }],
+      unchecked: [],
+    }),
+    ""
+  );
 });
 
 test("la route calendrier Event part vers Planning, l'ancien reste sur demande", () => {

@@ -236,12 +236,13 @@ import {
 import { calendarLayoutOptions } from "../event_calendar_employees.js";
 import {
 	PLANNING_MOBILE_MAX_PX,
+	blocksForDisplay,
+	creationFromPointer,
+	employeeForNewEvent,
 	eventClickAction,
-	groupSameSlotBlocks,
 	initialPlanningView,
-	newEventOptions,
+	selectionGestureOptions,
 	slotBounds,
-	soleEmployee,
 	toCalendarEvent,
 	visibleBlocks,
 } from "./helpers.js";
@@ -356,7 +357,31 @@ function shownBlocks() {
 		mine: filters.value.mine,
 		myEmployee: myEmployee.value && myEmployee.value.name,
 	});
-	return mobile.value ? groupSameSlotBlocks(visible) : visible;
+	return blocksForDisplay(visible);
+}
+
+function openCreated({ start, end, allDay, tap }) {
+	if (!start || creating) return;
+	creating = true;
+	setTimeout(() => {
+		creating = false;
+	}, 450);
+	const employee = employeeForNewEvent({
+		mine: filters.value.mine,
+		myEmployee: myEmployee.value && myEmployee.value.name,
+		rows: employees.value,
+		unchecked: filters.value.unchecked,
+	});
+	const opts = creationFromPointer({
+		start,
+		end,
+		allDay,
+		tap,
+		company: filters.value.company,
+		employee,
+	});
+	if (calendar) calendar.unselect();
+	if (props.store.createEvent) props.store.createEvent(opts);
 }
 
 function refreshEvents() {
@@ -373,25 +398,18 @@ function refreshEvents() {
 	});
 }
 
-function openNew(info) {
-	if (!info || creating) return;
-	creating = true;
-	setTimeout(() => {
-		creating = false;
-	}, 400);
-	const employee =
-		filters.value.mine && myEmployee.value
-			? myEmployee.value.name
-			: soleEmployee(employees.value, filters.value.unchecked);
-	const opts = newEventOptions({
-		start: info.start,
-		end: info.end || new Date(info.start.getTime() + 30 * 60 * 1000),
-		allDay: Boolean(info.allDay),
-		company: filters.value.company,
-		employee,
-	});
-	if (calendar) calendar.unselect();
-	if (props.store.createEvent) props.store.createEvent(opts);
+function onSelect(info) {
+	if (!info) return;
+	openCreated({ start: info.start, end: info.end, allDay: Boolean(info.allDay), tap: false });
+}
+
+function onDateClick(info) {
+	if (!info || !mobile.value || !calendar) return;
+	const view = calendar.view && calendar.view.type;
+	if (view !== "timeGridDay" && view !== "timeGridWeek") return;
+	const target = info.jsEvent && info.jsEvent.target;
+	if (target && target.closest && target.closest(".fc-event")) return;
+	openCreated({ start: info.date, allDay: Boolean(info.allDay), tap: true });
 }
 
 function persistMove(info) {
@@ -441,6 +459,8 @@ function onResize() {
 	const layout = calendarLayoutOptions(window.innerWidth);
 	calendar.setOption("height", layout.height);
 	calendar.setOption("expandRows", layout.expandRows);
+	const gesture = selectionGestureOptions(window.innerWidth);
+	calendar.setOption("selectMinDistance", gesture.selectMinDistance);
 	if (changed) refreshEvents();
 	if (calendar.view) {
 		titleText.value = mobile.value
@@ -451,10 +471,22 @@ function onResize() {
 
 function paintEvent(info) {
 	if (!info || !info.el || !info.el.style) return;
-	const name = info.event && info.event.extendedProps && info.event.extendedProps.name;
-	if (name && info.el.dataset) info.el.dataset.eventName = name;
+	const extra = (info.event && info.event.extendedProps) || {};
+	const name = extra.name;
+	if (name && info.el.dataset) {
+		info.el.dataset.eventName = name;
+		if (extra.employee) info.el.dataset.employee = extra.employee;
+	}
+	const stripe = extra.stripe;
+	if (stripe) {
+		info.el.style.setProperty("background-color", extra.color || "#5c6b7a", "important");
+		info.el.style.setProperty("background-image", stripe, "important");
+		info.el.style.setProperty("color", "#ffffff", "important");
+		return;
+	}
 	const bg = info.event && info.event.backgroundColor;
 	if (!bg) return;
+	info.el.style.setProperty("background-image", "none", "important");
 	info.el.style.setProperty("background-color", bg, "important");
 	info.el.style.setProperty("border-color", info.event.borderColor || bg, "important");
 	if (info.event.textColor)
@@ -477,20 +509,12 @@ function eventContent(arg) {
 	title.textContent = (arg.event && arg.event.title) || "";
 	wrap.appendChild(title);
 	if (grouped && people.length) {
-		const chips = document.createElement("div");
-		chips.className = "vt-fc-chips";
 		people.forEach((person) => {
-			const chip = document.createElement("span");
-			chip.className = "vt-fc-chip";
-			const dot = document.createElement("i");
-			dot.style.background = person.color || "#94a3b8";
-			chip.appendChild(dot);
-			chip.appendChild(
-				document.createTextNode(person.employee_name || person.employee || "")
-			);
-			chips.appendChild(chip);
+			const line = document.createElement("div");
+			line.className = "vt-fc-who";
+			line.textContent = person.employee_name || person.employee || "";
+			wrap.appendChild(line);
 		});
-		wrap.appendChild(chips);
 	} else {
 		const who = arg.event && arg.event.extendedProps && arg.event.extendedProps.employee_name;
 		if (who) {
@@ -509,6 +533,7 @@ onMounted(() => {
 	const view = initialPlanningView(width, filters.value.view);
 	filters.value.view = view;
 	viewName.value = view;
+	const gesture = selectionGestureOptions(width);
 	calendar = new Calendar(calEl.value, {
 		plugins: [dayGridPlugin, timeGridPlugin, interactionPlugin],
 		locales: [frLocale],
@@ -524,8 +549,10 @@ onMounted(() => {
 		slotDuration: "00:30:00",
 		scrollTime: "07:00:00",
 		nowIndicator: true,
-		selectable: true,
+		selectable: gesture.selectable,
 		selectMirror: true,
+		selectLongPressDelay: gesture.selectLongPressDelay,
+		selectMinDistance: gesture.selectMinDistance,
 		unselectAuto: true,
 		dayMaxEvents: false,
 		slotEventOverlap: false,
@@ -544,7 +571,8 @@ onMounted(() => {
 			}
 			if (props.store.openEvent) props.store.openEvent(name, event.title || "");
 		},
-		select: openNew,
+		dateClick: onDateClick,
+		select: onSelect,
 		eventDrop: persistMove,
 		eventResize: persistMove,
 		eventDidMount: paintEvent,
@@ -773,30 +801,15 @@ onUnmounted(() => {
 .vtp :deep(.vt-fc-who) {
 	font-size: 11px;
 	font-weight: 650;
-	white-space: nowrap;
+	white-space: normal;
 	overflow: hidden;
-	text-overflow: ellipsis;
 }
-.vtp :deep(.vt-fc-chips) {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 3px 6px;
-	margin-top: 2px;
-}
-.vtp :deep(.vt-fc-chip) {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 11px;
-	font-weight: 600;
-	line-height: 1.2;
-	max-width: 100%;
-}
-.vtp :deep(.vt-fc-chip i) {
-	width: 8px;
-	height: 8px;
-	border-radius: 99px;
-	flex: none;
+.vtp :deep(.vt-fc-group),
+.vtp :deep(.vt-fc-group .vt-fc-time),
+.vtp :deep(.vt-fc-group .vt-fc-title),
+.vtp :deep(.vt-fc-group .vt-fc-who) {
+	color: #fff;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 @media (max-width: 768px) {
 	.vtp-row {
