@@ -8,6 +8,22 @@ const DARK_TEXT = "#1f1f1f";
 const LIGHT_TEXT = "#ffffff";
 const DEFAULT_EVENT_COLOR = "#ffee00";
 
+/**
+ * Affichage d'un Event à plusieurs employés.
+ * true (B, défaut) : un seul bloc par événement, bandes dures de leurs couleurs.
+ * false (A) : un bloc plein par employé, côte à côte sur le vrai créneau.
+ */
+export const GROUP_SAME_SLOT_BLOCKS = true;
+export const GROUPED_FALLBACK_COLOR = "#5c6b7a";
+export const SELECT_LONG_PRESS_MS = 300;
+
+export function groupSameSlotEnabled() {
+	if (typeof globalThis !== "undefined" && typeof globalThis.__VT_PLANNING_GROUP === "boolean") {
+		return globalThis.__VT_PLANNING_GROUP;
+	}
+	return GROUP_SAME_SLOT_BLOCKS;
+}
+
 export function planningStorageKey(user) {
 	const id = String(user || "guest").trim() || "guest";
 	return `vt-planning:${id}`;
@@ -145,12 +161,34 @@ export function paintBlockColor(color) {
 	};
 }
 
+export function stripeBackground(colors) {
+	const stops = [];
+	(colors || []).forEach((color) => {
+		const hex = normalizeHex(color);
+		if (hex && stops.indexOf(hex) === -1) stops.push(hex);
+	});
+	const used = stops.length ? stops : [GROUPED_FALLBACK_COLOR];
+	if (used.length === 1) return used[0];
+	const step = 100 / used.length;
+	const parts = used.map((color, index) => {
+		const start = (index * step).toFixed(4);
+		const end = ((index + 1) * step).toFixed(4);
+		return `${color} ${start}% ${end}%`;
+	});
+	return `linear-gradient(to right, ${parts.join(", ")})`;
+}
+
 export function toCalendarEvent(block, { canWrite = false } = {}) {
 	if (!block) return null;
 	const people = Array.isArray(block.people) ? block.people : [];
 	const grouped = Boolean(block.grouped) && people.length > 1;
+	const stripe = grouped ? stripeBackground(people.map((person) => person.color)) : "";
 	const paint = grouped
-		? { backgroundColor: "#ffffff", borderColor: "#d0d7de", textColor: "#1f272e" }
+		? {
+				backgroundColor: stripe.startsWith("linear") ? GROUPED_FALLBACK_COLOR : stripe,
+				borderColor: "#1f272e",
+				textColor: LIGHT_TEXT,
+		  }
 		: paintBlockColor(block.color);
 	const repeat = Boolean(block.repeat);
 	const editable = Boolean(canWrite) && !repeat && !grouped;
@@ -176,6 +214,7 @@ export function toCalendarEvent(block, { canWrite = false } = {}) {
 			repeat,
 			grouped,
 			people,
+			stripe: stripe.startsWith("linear") ? stripe : "",
 			fdt: Boolean(block.fdt),
 			vt: Boolean(block.vt),
 			color: paint.backgroundColor,
@@ -190,27 +229,6 @@ export function toCalendarEvent(block, { canWrite = false } = {}) {
 	};
 }
 
-/** "form" si ni fiche ni visite, sinon "drawer". Les drapeaux viennent du payload. */
-export function eventClickAction(source) {
-	const bag = source && source.extendedProps ? source.extendedProps : source || {};
-	return bag.fdt || bag.vt ? "drawer" : "form";
-}
-
-export function visibleBlocks(blocks, unchecked, options = {}) {
-	const mine = Boolean(options && options.mine);
-	const myEmployee = options && options.myEmployee ? String(options.myEmployee) : "";
-	if (mine && myEmployee) {
-		return (blocks || []).filter((block) => block && (block.employee || "") === myEmployee);
-	}
-	const hidden = unchecked instanceof Set ? unchecked : new Set(unchecked || []);
-	return (blocks || []).filter((block) => block && !hidden.has(block.employee || ""));
-}
-
-/**
- * Sur mobile, les employés du même Event et du même créneau deviennent
- * un seul bloc qui garde le vrai début et la vraie fin. Les pastilles
- * restent dans ce créneau au lieu de déborder sur les heures suivantes.
- */
 export function groupSameSlotBlocks(blocks) {
 	const groups = new Map();
 	const order = [];
@@ -233,7 +251,7 @@ export function groupSameSlotBlocks(blocks) {
 		const people = group.map((block) => ({
 			employee: block.employee || "",
 			employee_name: block.employee_name || block.employee || "",
-			color: block.color || "#94a3b8",
+			color: normalizeHex(block.color) || GROUPED_FALLBACK_COLOR,
 		}));
 		if (group.length === 1) return { ...group[0], people, grouped: false };
 		const first = group[0];
@@ -243,9 +261,34 @@ export function groupSameSlotBlocks(blocks) {
 			grouped: true,
 			people,
 			employee: "",
-			employee_name: "",
+			employee_name: people
+				.map((person) => person.employee_name)
+				.filter(Boolean)
+				.join(", "),
+			color: GROUPED_FALLBACK_COLOR,
 		};
 	});
+}
+
+export function blocksForDisplay(blocks, options = {}) {
+	const group = typeof options.group === "boolean" ? options.group : groupSameSlotEnabled();
+	return group ? groupSameSlotBlocks(blocks) : blocks || [];
+}
+
+/** "form" si ni fiche ni visite, sinon "drawer". Les drapeaux viennent du payload. */
+export function eventClickAction(source) {
+	const bag = source && source.extendedProps ? source.extendedProps : source || {};
+	return bag.fdt || bag.vt ? "drawer" : "form";
+}
+
+export function visibleBlocks(blocks, unchecked, options = {}) {
+	const mine = Boolean(options && options.mine);
+	const myEmployee = options && options.myEmployee ? String(options.myEmployee) : "";
+	if (mine && myEmployee) {
+		return (blocks || []).filter((block) => block && (block.employee || "") === myEmployee);
+	}
+	const hidden = unchecked instanceof Set ? unchecked : new Set(unchecked || []);
+	return (blocks || []).filter((block) => block && !hidden.has(block.employee || ""));
 }
 
 export function soleEmployee(rows, unchecked) {
@@ -261,6 +304,43 @@ export function formatFrappeDateTime(value) {
 	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
 		date.getHours()
 	)}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+export function selectionGestureOptions(width) {
+	const mobile = Number(width) < PLANNING_MOBILE_MAX_PX;
+	return {
+		selectable: true,
+		selectLongPressDelay: SELECT_LONG_PRESS_MS,
+		selectMinDistance: mobile ? 8 : 0,
+		tapCreatesHour: mobile,
+	};
+}
+
+export function employeeForNewEvent({ mine, myEmployee, rows, unchecked } = {}) {
+	if (mine && myEmployee) return String(myEmployee);
+	return soleEmployee(rows, unchecked);
+}
+
+export function creationFromPointer({
+	start,
+	end,
+	allDay = false,
+	tap = false,
+	company,
+	employee,
+} = {}) {
+	const begin = start instanceof Date ? start : new Date(start);
+	let finish = end == null ? null : end instanceof Date ? end : new Date(end);
+	const day = Boolean(allDay);
+	if (day) {
+		if (!finish || Number.isNaN(finish.getTime())) finish = new Date(begin.getTime() + DAY_MS);
+	} else if (tap || !finish || Number.isNaN(finish.getTime())) {
+		finish = new Date(begin.getTime() + HOUR_MS);
+	}
+	return newEventOptions({ start: begin, end: finish, allDay: day, company, employee });
 }
 
 export function newEventOptions({ start, end, allDay, company, employee } = {}) {
