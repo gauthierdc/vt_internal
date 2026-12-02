@@ -740,6 +740,8 @@ frappe.provide("frappe.vt");
 			cal.__vt_layout_resize = () => {
 				applyCalendarChrome(true);
 				applyCalendarHeight(cal);
+				const stack = empHelpers().stackMobileTimeGrid;
+				if (typeof stack === "function") stack(document, window.innerWidth);
 			};
 			$(window).on("resize.vt-event-calendar", frappe.utils && frappe.utils.debounce
 				? frappe.utils.debounce(cal.__vt_layout_resize, 200)
@@ -1016,15 +1018,26 @@ frappe.provide("frappe.vt");
 				const layout = calendarLayoutOptions(window.innerWidth);
 				this.cal_options.height = layout.height;
 				this.cal_options.expandRows = layout.expandRows;
+				// Dokos branche le popover dans eventDidMount via this.addEventPopup.
+				// On le neutralise avant le rendu : aucun listener de clic natif,
+				// donc pas de course avec le drawer (desktop, tap, focusin).
+				this.addEventPopup = function vtDisabledEventPopover() {};
+				this.removeEventPopup = function vtDisabledEventPopover() {};
 				const prevMount = this.cal_options.eventDidMount;
 				this.cal_options.eventDidMount = (info) => {
 					if (typeof prevMount === "function") prevMount.call(this, info);
 					markEventEl(info);
 					paintSolidEventElement(info);
 				};
-				// Pas d'eventClick ici : le popover Dokos (EventPopupManager) est
-				// le seul handler. Un second handler naviguait vers le formulaire
-				// et masquait la fiche de travail, surtout sur mobile.
+				this.cal_options.eventClick = (info) => {
+					const name = eventDocName(info && (info.event || info));
+					if (!name) return;
+					const jsEvent = info && info.jsEvent;
+					if (jsEvent && typeof jsEvent.preventDefault === "function") jsEvent.preventDefault();
+					const title = (info.event && info.event.title) || "";
+					const open = frappe.vt && frappe.vt.open_event_drawer;
+					if (typeof open === "function") open(name, title);
+				};
 				const prevDatesSet = this.cal_options.datesSet;
 				this.cal_options.datesSet = (info) => {
 					if (typeof prevDatesSet === "function") prevDatesSet.call(this, info);
@@ -1035,6 +1048,12 @@ frappe.provide("frappe.vt");
 					if (typeof prevEventsSet === "function") prevEventsSet.call(this, events);
 					syncEmployeesFromEvents(this, events);
 					applyVisibility();
+					const stack = () => {
+						const fn = empHelpers().stackMobileTimeGrid;
+						if (typeof fn === "function") fn(document, window.innerWidth);
+					};
+					if (typeof requestAnimationFrame === "function") requestAnimationFrame(stack);
+					else stack();
 				};
 			};
 		}

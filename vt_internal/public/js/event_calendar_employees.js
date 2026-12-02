@@ -278,6 +278,61 @@ export function finishCalendarEmployeeFetch(book, rangeKey, ok) {
  * Ferme le popover Dokos (`.evp`) et les sections laissées dans le DOM
  * (`.evp-section`, parfois `hidden`) quand on quitte le calendrier.
  */
+/**
+ * Sur un téléphone, FullCalendar met les blocs du même créneau côte à côte.
+ * Cinq employés dépassent le bord droit. On les empile, pleine largeur,
+ * dans la hauteur du créneau (au moins 22px chacun).
+ */
+export function stackTimeGridHarnesses(harnesses) {
+	if (!Array.isArray(harnesses) || harnesses.length < 2) return 0;
+	const MIN = 22;
+	const groups = new Map();
+	harnesses.forEach((harness) => {
+		if (!harness || typeof harness.getBoundingClientRect !== "function" || !harness.style) return;
+		const rect = harness.getBoundingClientRect();
+		const key = String(Math.round(rect.top));
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push({ harness, rect });
+	});
+	let changed = 0;
+	groups.forEach((group) => {
+		if (group.length < 2) return;
+		const top = Math.min(...group.map((item) => item.rect.top));
+		const bottom = Math.max(...group.map((item) => item.rect.bottom));
+		const slice = Math.max(MIN, (bottom - top) / group.length);
+		const parent = group[0].harness.parentElement;
+		const origin =
+			parent && typeof parent.getBoundingClientRect === "function"
+				? parent.getBoundingClientRect().top
+				: top;
+		group.forEach((item, index) => {
+			const style = item.harness.style;
+			style.left = "0px";
+			style.right = "0px";
+			style.width = "100%";
+			style.insetInlineStart = "0px";
+			style.insetInlineEnd = "0px";
+			style.top = `${top - origin + index * slice}px`;
+			style.bottom = "auto";
+			style.height = `${Math.max(slice - 1, MIN)}px`;
+			changed += 1;
+		});
+	});
+	return changed;
+}
+
+export function stackMobileTimeGrid(root, width) {
+	const viewport = Number(width);
+	if (!root || !Number.isFinite(viewport) || viewport >= 768) return 0;
+	if (typeof root.querySelectorAll !== "function") return 0;
+	let changed = 0;
+	root.querySelectorAll(".fc-timegrid-col-events").forEach((col) => {
+		const harnesses = Array.from(col.querySelectorAll(".fc-timegrid-event-harness"));
+		changed += stackTimeGridHarnesses(harnesses);
+	});
+	return changed;
+}
+
 export function dismissEventPopovers(root) {
 	if (!root || typeof root.querySelectorAll !== "function") return 0;
 	let nodes = [];
@@ -439,6 +494,8 @@ export function attachCalendarEmployeeHelpers(target) {
 	dest.planCalendarEmployeeFetch = planCalendarEmployeeFetch;
 	dest.beginCalendarEmployeeFetch = beginCalendarEmployeeFetch;
 	dest.finishCalendarEmployeeFetch = finishCalendarEmployeeFetch;
+	dest.stackTimeGridHarnesses = stackTimeGridHarnesses;
+	dest.stackMobileTimeGrid = stackMobileTimeGrid;
 	dest.dismissEventPopovers = dismissEventPopovers;
 	dest.EVENT_CALENDAR_PAGE_CLASS = EVENT_CALENDAR_PAGE_CLASS;
 	return dest;

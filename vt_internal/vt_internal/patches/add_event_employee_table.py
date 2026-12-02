@@ -19,7 +19,6 @@ from vt_internal.vt_internal.utils.event_employees import (
 def execute():
 	ensure_custom_field()
 	hide_legacy_employee_field()
-	ignore_legacy_employee_user_permissions()
 	migrate_legacy_employees()
 
 
@@ -53,38 +52,6 @@ def ensure_custom_field():
 		create_custom_fields(fields, ignore_validate=True, update=True)
 	except TypeError:
 		create_custom_fields(fields, ignore_validate=True)
-
-
-def ignore_legacy_employee_user_permissions():
-	"""Les User Permissions Employee ne filtrent plus les Events.
-
-	Le planning est commun. Le filtre société et les cases « Employés » du
-	calendrier restent. Sans ce drapeau, Frappe limite l'Event au Link
-	`custom_employé` (le premier employé, ou vide).
-	"""
-	if not _has_column("Event", LEGACY_EMPLOYEE_FIELD):
-		return
-	from frappe.custom.doctype.property_setter.property_setter import make_property_setter
-
-	try:
-		make_property_setter(
-			"Event",
-			LEGACY_EMPLOYEE_FIELD,
-			"ignore_user_permissions",
-			"1",
-			"Check",
-			for_doctype=False,
-			validate_fields_for_doctype=False,
-		)
-	except TypeError:
-		make_property_setter(
-			"Event",
-			LEGACY_EMPLOYEE_FIELD,
-			"ignore_user_permissions",
-			"1",
-			"Check",
-			for_doctype=False,
-		)
 
 
 def hide_legacy_employee_field():

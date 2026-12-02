@@ -25,6 +25,7 @@ import {
 	beginCalendarEmployeeFetch,
 	finishCalendarEmployeeFetch,
 	dismissEventPopovers,
+	stackTimeGridHarnesses,
 } from "./event_calendar_employees.js";
 
 test("serializeCalendarDate accepts Date, moment-like, ISO and SQL strings", () => {
@@ -357,6 +358,28 @@ test("planCalendarEmployeeFetch collapses a burst on the same range", () => {
 	assert.equal(book.fetchedKey, key);
 	assert.equal(planCalendarEmployeeFetch(book, key), "skip");
 	assert.equal(planCalendarEmployeeFetch(book, "2026-09-08|2026-09-14|[]"), "schedule");
+});
+
+test("stackTimeGridHarnesses empile les blocs du même créneau en pleine largeur", () => {
+	function harness(top, left) {
+		return {
+			style: { left: `${left}%`, right: "0px", top: `${top}px`, bottom: "-40px" },
+			parentElement: { getBoundingClientRect: () => ({ top: 0 }) },
+			getBoundingClientRect: () => ({ top, bottom: top + 80, left, right: left + 40 }),
+		};
+	}
+	const sameSlot = [harness(100, 0), harness(100, 50), harness(100, 70)];
+	const other = harness(400, 0);
+	const slice = 80 / 3;
+	assert.equal(stackTimeGridHarnesses(sameSlot.concat(other)), 3);
+	sameSlot.forEach((item, index) => {
+		assert.equal(item.style.left, "0px");
+		assert.equal(item.style.width, "100%");
+		assert.equal(item.style.top, `${100 + index * slice}px`);
+		assert.ok(parseFloat(item.style.height) >= 22);
+	});
+	assert.equal(other.style.left, "0%");
+	assert.equal(stackTimeGridHarnesses([harness(0, 0)]), 0);
 });
 
 test("dismissEventPopovers removes the popover and a leftover evp-section", () => {

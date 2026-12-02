@@ -24,6 +24,7 @@ assigned_to_any_sql = _MOD.assigned_to_any_sql
 dedupe_event_rows = _MOD.dedupe_event_rows
 expand_calendar_events = _MOD.expand_calendar_events
 extra_event_columns = _MOD.extra_event_columns
+descendant_employee_ids = _MOD.descendant_employee_ids
 partition_employee_filters = _MOD.partition_employee_filters
 get_event_employee_ids = _MOD.get_event_employee_ids
 resolve_canonical_color = _MOD.resolve_canonical_color
@@ -226,6 +227,29 @@ class TestExpandCalendarEvents(unittest.TestCase):
 		)
 		self.assertEqual(ids, ["EMP-1", "EMP-2"])
 		self.assertEqual(rest, [["Event", "company", "=", "v-and-t"]])
+
+	def test_descendants_inclusive_expands_the_tree(self):
+		def expand(root, inclusive):
+			self.assertEqual(root, "EMP-PARENT")
+			self.assertTrue(inclusive)
+			return ["EMP-PARENT", "EMP-CHILD"]
+
+		ids, rest = partition_employee_filters(
+			[["Event", "custom_employé", "descendants of (inclusive)", "EMP-PARENT"]],
+			expand_descendants=expand,
+		)
+		self.assertEqual(ids, ["EMP-PARENT", "EMP-CHILD"])
+		self.assertIsNone(rest)
+		self.assertEqual(
+			descendant_employee_ids("EMP-PARENT", ["EMP-CHILD", "EMP-PARENT"]),
+			["EMP-PARENT", "EMP-CHILD"],
+		)
+
+	def test_descendants_without_tree_keeps_the_root(self):
+		ids, _rest = partition_employee_filters(
+			[["Event", "custom_employé", "descendants of (inclusive)", "EMP-PARENT"]]
+		)
+		self.assertEqual(ids, ["EMP-PARENT"])
 
 	def test_partition_without_employee_filter(self):
 		ids, rest = partition_employee_filters([["Event", "status", "=", "Open"]])

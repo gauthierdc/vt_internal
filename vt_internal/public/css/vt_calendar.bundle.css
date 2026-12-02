@@ -221,4 +221,17 @@ body.vt-event-calendar-page .layout-main-section-wrapper {
 	body.vt-event-calendar-page .fc .fc-scroller {
 		overflow: visible !important;
 	}
+
+	/* Blocs empilés (stackMobileTimeGrid) : le texte reste lisible. */
+	body.vt-event-calendar-page .fc .fc-timegrid-event .fc-event-main {
+		overflow: hidden;
+		padding: 1px 3px;
+	}
+
+	body.vt-event-calendar-page .fc .fc-timegrid-event .fc-event-title,
+	body.vt-event-calendar-page .fc .fc-timegrid-event .fc-event-time {
+		font-size: 10px;
+		line-height: 1.15;
+		white-space: normal;
+	}
 }
