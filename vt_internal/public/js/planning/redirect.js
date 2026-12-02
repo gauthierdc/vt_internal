@@ -19,6 +19,13 @@ export function isPlanningRoute(route) {
 
 export function isEventCalendarDeskRoute(route) {
 	const parts = routeSegments(route).map((part) => part.toLowerCase());
+	const flat = `/${parts.join("/")}`;
+	if (
+		isCalendarHref(flat) ||
+		parts.some((part) => isCalendarHref(part.startsWith("/") ? part : `/${part}`))
+	) {
+		return true;
+	}
 	const index = parts.indexOf("event");
 	if (index === -1) return false;
 	if (parts[index + 1] === "view" && parts[index + 2] === "calendar") return true;
@@ -47,6 +54,20 @@ export function planningHref(pathname) {
 export function calendarRedirectTarget(route, { legacy = false } = {}) {
 	if (legacy || isPlanningRoute(route) || !isEventCalendarDeskRoute(route)) return null;
 	return "planning";
+}
+
+/**
+ * Décision unique pour une URL du calendrier Event, navigation directe
+ * (`/desk/event/view/calendar`, `/app/…`, query string) ou route Frappe.
+ * Retourne la route Planning, ou null si on ne redirige pas.
+ */
+export function shouldRedirectCalendarLocation(pathname, search = "", { legacy = false } = {}) {
+	if (legacy) return null;
+	const path = String(pathname || "");
+	const query = String(search || "");
+	const href = query ? (query.charAt(0) === "?" ? `${path}${query}` : `${path}?${query}`) : path;
+	if (isCalendarHref(href) || isCalendarHref(path)) return "planning";
+	return null;
 }
 
 export function readLegacyBypass(storage, search) {

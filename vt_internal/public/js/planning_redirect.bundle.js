@@ -1,6 +1,6 @@
 // Envoie la vue calendrier Event vers la page Planning.
-// L'ancien calendrier reste accessible une fois (session) via
-// frappe.vt.arm_legacy_calendar(), le menu « Ancien calendrier », ou ?legacy=1.
+// Navigation directe (/desk|/app)/event/view/calendar, query string comprise,
+// et navigation interne (set_route, router.route, clic de lien).
 
 import {
 	armLegacyCalendar,
@@ -11,6 +11,7 @@ import {
 	isPlanningRoute,
 	planningHref,
 	readLegacyBypass,
+	shouldRedirectCalendarLocation,
 } from "./planning/redirect.js";
 
 const state = { allowLegacy: false };
@@ -51,6 +52,22 @@ function redirectIfNeeded(route) {
 	return true;
 }
 
+function redirectFromAddress() {
+	let path = "";
+	let search = "";
+	try {
+		path = window.location.pathname || "";
+		search = window.location.search || "";
+	} catch (_e) {
+		return false;
+	}
+	if (!shouldRedirectCalendarLocation(path, search)) return false;
+	if (allowThisNavigation()) return false;
+	if (!frappe.set_route) return false;
+	frappe.set_route("planning");
+	return true;
+}
+
 function rewriteAnchors(root) {
 	if (!root || typeof root.querySelectorAll !== "function") return;
 	let href = "/desk/planning";
@@ -88,7 +105,7 @@ function boot() {
 	) {
 		const originalRoute = frappe.router.route;
 		frappe.router.route = function () {
-			if (redirectIfNeeded(currentRoute())) return;
+			if (redirectIfNeeded(currentRoute()) || redirectFromAddress()) return;
 			return originalRoute.apply(this, arguments);
 		};
 		frappe.router.__vt_planning_redirect = true;
@@ -127,7 +144,7 @@ function boot() {
 	if (frappe.router && typeof frappe.router.on === "function") {
 		frappe.router.on("change", () => {
 			rewriteAnchors(document);
-			redirectIfNeeded(currentRoute());
+			if (!redirectIfNeeded(currentRoute())) redirectFromAddress();
 		});
 	}
 
@@ -141,7 +158,7 @@ function boot() {
 		}
 	};
 
-	redirectIfNeeded(currentRoute());
+	if (!redirectIfNeeded(currentRoute())) redirectFromAddress();
 }
 
 if (frappe.after_ajax) frappe.after_ajax(boot);

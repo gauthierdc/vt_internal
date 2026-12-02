@@ -176,11 +176,12 @@ class TestPlanningCalendarApi(unittest.TestCase):
 		self.assertEqual(self.event_calls[0]["filters"][1], ["status", "in", ["Open", "Completed", "Closed"]])
 		self.assertNotIn("Cancelled", self.event_calls[0]["filters"][1][2])
 
-	def test_status_filter_can_ask_for_cancelled(self):
+	def test_cancelled_stay_hidden_even_if_requested(self):
 		self._install([_event(name="EV-CAN", status="Cancelled")])
-		payload = self._load(statuses=["Cancelled"])
-		self.assertEqual([block["name"] for block in payload["events"]], ["EV-CAN"])
-		self.assertEqual(self.event_calls[0]["filters"][1][2], ["Cancelled"])
+		payload = self._load(statuses=["Cancelled"], include_cancelled=1)
+		self.assertEqual(payload["events"], [])
+		self.assertEqual(self.event_calls[0]["filters"][1][2], ["Open", "Completed", "Closed"])
+		self.assertNotIn("Cancelled", payload["active_statuses"])
 
 	def test_only_events_returned_by_get_list_are_shown(self):
 		# get_list a déjà appliqué les permissions : un Event non renvoyé
@@ -226,13 +227,26 @@ class TestPlanningCalendarApi(unittest.TestCase):
 		self.assertTrue(payload["can_write"])
 		self.assertEqual(payload["active_statuses"], ["Open", "Completed", "Closed"])
 
-	def test_resolve_status_filter_defaults(self):
+	def test_resolve_status_filter_never_includes_cancelled(self):
 		self.assertEqual(MOD.resolve_status_filter(None), ["Open", "Completed", "Closed"])
 		self.assertEqual(
 			MOD.resolve_status_filter(None, include_cancelled="1"),
-			["Open", "Completed", "Closed", "Cancelled"],
+			["Open", "Completed", "Closed"],
 		)
-		self.assertEqual(MOD.resolve_status_filter('["Open","Cancelled","Nope"]'), ["Open", "Cancelled"])
+		self.assertEqual(
+			MOD.resolve_status_filter('["Open","Cancelled","Nope"]'), ["Open", "Completed", "Closed"]
+		)
+
+	def test_my_employee_is_the_session_users_employee(self):
+		self._install([])
+		frappe.db.get_value.return_value = {"name": "EMP-1", "employee_name": "Alice Martin"}
+		payload = self._load()
+		self.assertEqual(payload["my_employee"], {"name": "EMP-1", "employee_name": "Alice Martin"})
+
+	def test_my_employee_is_null_without_a_linked_employee(self):
+		self._install([])
+		frappe.db.get_value.return_value = None
+		self.assertIsNone(self._load()["my_employee"])
 
 	def test_move_checks_write_and_refuses_recurrence(self):
 		doc = SimpleNamespace(

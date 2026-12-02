@@ -1,18 +1,8 @@
 // Helpers purs de la page Planning (vues, filtres, couleurs, création).
 // Importés par les tests Node et par le bundle Vue.
 
-import { stackMobileTimeGrid } from "../event_calendar_employees.js";
-
 export const PLANNING_MOBILE_MAX_PX = 768;
 export const PLANNING_VIEWS = ["dayGridMonth", "timeGridWeek", "timeGridDay"];
-export const STATUS_VALUES = ["Open", "Completed", "Closed", "Cancelled"];
-export const DEFAULT_STATUSES = ["Open", "Completed", "Closed"];
-export const STATUS_LABELS = {
-	Open: "Ouvert",
-	Completed: "Terminé",
-	Closed: "Clôturé",
-	Cancelled: "Annulé",
-};
 
 const DARK_TEXT = "#1f1f1f";
 const LIGHT_TEXT = "#ffffff";
@@ -23,18 +13,12 @@ export function planningStorageKey(user) {
 	return `vt-planning:${id}`;
 }
 
-export function sanitizeStatuses(value) {
-	if (!Array.isArray(value) || !value.length) return DEFAULT_STATUSES.slice();
-	const kept = value.filter((status) => STATUS_VALUES.includes(status));
-	return kept.length ? kept : DEFAULT_STATUSES.slice();
-}
-
 export function emptyPlanningState() {
 	return {
 		view: "",
 		company: "",
 		unchecked: [],
-		statuses: DEFAULT_STATUSES.slice(),
+		mine: false,
 		date: "",
 	};
 }
@@ -53,7 +37,7 @@ export function loadPlanningState(storage, user) {
 			unchecked: Array.isArray(parsed.unchecked)
 				? parsed.unchecked.map((item) => String(item))
 				: [],
-			statuses: sanitizeStatuses(parsed.statuses),
+			mine: parsed.mine === true,
 			date:
 				typeof parsed.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
 					? parsed.date
@@ -72,7 +56,7 @@ export function savePlanningState(storage, user, state) {
 		unchecked: Array.isArray(state.unchecked)
 			? state.unchecked.map((item) => String(item))
 			: [],
-		statuses: sanitizeStatuses(state.statuses),
+		mine: state.mine === true,
 		date:
 			typeof state.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(state.date)
 				? state.date
@@ -163,9 +147,13 @@ export function paintBlockColor(color) {
 
 export function toCalendarEvent(block, { canWrite = false } = {}) {
 	if (!block) return null;
-	const paint = paintBlockColor(block.color);
+	const people = Array.isArray(block.people) ? block.people : [];
+	const grouped = Boolean(block.grouped) && people.length > 1;
+	const paint = grouped
+		? { backgroundColor: "#ffffff", borderColor: "#d0d7de", textColor: "#1f272e" }
+		: paintBlockColor(block.color);
 	const repeat = Boolean(block.repeat);
-	const editable = Boolean(canWrite) && !repeat;
+	const editable = Boolean(canWrite) && !repeat && !grouped;
 	const employee = block.employee || "";
 	return {
 		id: block.id || block.name,
@@ -179,23 +167,77 @@ export function toCalendarEvent(block, { canWrite = false } = {}) {
 		editable,
 		startEditable: editable,
 		durationEditable: editable,
+		classNames: grouped ? ["vt-fc-group"] : [],
 		extendedProps: {
 			name: block.name || "",
 			employee,
 			employee_name: block.employee_name || employee,
 			status: block.status || "",
 			repeat,
+			grouped,
+			people,
 			color: paint.backgroundColor,
 			company: block.company || "",
 			custom_employé: employee,
-			vt_employees: employee ? [employee] : [],
+			vt_employees: people.length
+				? people.map((person) => person.employee).filter(Boolean)
+				: employee
+				? [employee]
+				: [],
 		},
 	};
 }
 
-export function visibleBlocks(blocks, unchecked) {
+export function visibleBlocks(blocks, unchecked, options = {}) {
+	const mine = Boolean(options && options.mine);
+	const myEmployee = options && options.myEmployee ? String(options.myEmployee) : "";
+	if (mine && myEmployee) {
+		return (blocks || []).filter((block) => block && (block.employee || "") === myEmployee);
+	}
 	const hidden = unchecked instanceof Set ? unchecked : new Set(unchecked || []);
 	return (blocks || []).filter((block) => block && !hidden.has(block.employee || ""));
+}
+
+/**
+ * Sur mobile, les employés du même Event et du même créneau deviennent
+ * un seul bloc qui garde le vrai début et la vraie fin. Les pastilles
+ * restent dans ce créneau au lieu de déborder sur les heures suivantes.
+ */
+export function groupSameSlotBlocks(blocks) {
+	const groups = new Map();
+	const order = [];
+	(blocks || []).forEach((block) => {
+		if (!block) return;
+		const key = [
+			block.name || "",
+			block.start || "",
+			block.end || "",
+			block.allDay ? "1" : "0",
+		].join("|");
+		if (!groups.has(key)) {
+			groups.set(key, []);
+			order.push(key);
+		}
+		groups.get(key).push(block);
+	});
+	return order.map((key) => {
+		const group = groups.get(key);
+		const people = group.map((block) => ({
+			employee: block.employee || "",
+			employee_name: block.employee_name || block.employee || "",
+			color: block.color || "#94a3b8",
+		}));
+		if (group.length === 1) return { ...group[0], people, grouped: false };
+		const first = group[0];
+		return {
+			...first,
+			id: `${first.name || "event"}::${first.start || ""}::group`,
+			grouped: true,
+			people,
+			employee: "",
+			employee_name: "",
+		};
+	});
 }
 
 export function soleEmployee(rows, unchecked) {
@@ -250,44 +292,6 @@ export function slotBounds(blocks) {
 	});
 	if (max <= min) max = Math.min(24 * 60, min + 120);
 	return { slotMinTime: formatMinutes(min), slotMaxTime: formatMinutes(max) };
-}
-
-export function fitStackedTimeGrid(root, width) {
-	if (!root || typeof root.querySelectorAll !== "function") return 0;
-	const changed = stackMobileTimeGrid(root, width, 54);
-	if (!(Number(width) < PLANNING_MOBILE_MAX_PX)) return changed;
-	let tallest = 0;
-	root.querySelectorAll(".fc-timegrid-col-events").forEach((col) => {
-		let bottom = 0;
-		const harnesses =
-			typeof col.querySelectorAll === "function"
-				? Array.from(col.querySelectorAll(".fc-timegrid-event-harness"))
-				: [];
-		harnesses.forEach((harness) => {
-			if (!harness || !harness.style) return;
-			const top = parseFloat(harness.style.top) || 0;
-			const height = parseFloat(harness.style.height) || 0;
-			bottom = Math.max(bottom, top + height);
-			harness.style.overflow = "visible";
-		});
-		if (bottom && col.style) {
-			col.style.minHeight = `${Math.ceil(bottom + 4)}px`;
-			col.style.overflow = "visible";
-			tallest = Math.max(tallest, bottom);
-		}
-	});
-	root.querySelectorAll(
-		".fc-scroller, .fc-scroller-harness, .fc-timegrid-body, .fc-view-harness, .fc-timegrid-col-frame"
-	).forEach((el) => {
-		if (!el || !el.style) return;
-		el.style.overflow = "visible";
-		const isBody =
-			el.classList &&
-			typeof el.classList.contains === "function" &&
-			el.classList.contains("fc-timegrid-body");
-		if (tallest && isBody) el.style.minHeight = `${Math.ceil(tallest + 8)}px`;
-	});
-	return changed;
 }
 
 export function employeeFilterLabel(rows, unchecked, translate) {

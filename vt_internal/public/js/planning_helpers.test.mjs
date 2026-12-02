@@ -10,11 +10,12 @@ import {
   LEGACY_CALENDAR_KEY,
   planningHref,
   readLegacyBypass,
+  shouldRedirectCalendarLocation,
 } from "./planning/redirect.js";
 import {
   employeeFilterLabel,
-  fitStackedTimeGrid,
   formatFrappeDateTime,
+  groupSameSlotBlocks,
   initialPlanningView,
   loadPlanningState,
   newEventOptions,
@@ -55,20 +56,24 @@ test("les filtres sont mémorisés par utilisateur", () => {
       view: "timeGridDay",
       company: "Verre & Transparence",
       unchecked: ["EMP-2"],
-      statuses: ["Open", "Cancelled"],
+      mine: true,
+      statuses: ["Cancelled"],
       date: "2026-12-02",
     }),
     true
   );
+  const raw = JSON.parse(storage.data["vt-planning:alice@vt.test"]);
+  assert.equal(raw.statuses, undefined);
   const alice = loadPlanningState(storage, "alice@vt.test");
   assert.equal(alice.view, "timeGridDay");
   assert.equal(alice.company, "Verre & Transparence");
   assert.deepEqual(alice.unchecked, ["EMP-2"]);
-  assert.deepEqual(alice.statuses, ["Open", "Cancelled"]);
+  assert.equal(alice.mine, true);
+  assert.equal(alice.statuses, undefined);
   assert.equal(alice.date, "2026-12-02");
   const bob = loadPlanningState(storage, "bob@vt.test");
   assert.equal(bob.view, "");
-  assert.deepEqual(bob.statuses, ["Open", "Completed", "Closed"]);
+  assert.equal(bob.mine, false);
   assert.equal(
     loadPlanningState(
       memoryStorage({ "vt-planning:alice@vt.test": "{" }),
@@ -196,62 +201,60 @@ test("la grille couvre au moins 7h-19h et s'étend si un bloc sort de cette plag
   );
 });
 
-test("sur mobile les blocs du même créneau sont empilés sans être coupés", () => {
-  function harness(top, left) {
-    return {
-      style: {
-        left: `${left}%`,
-        right: "0px",
-        top: `${top}px`,
-        bottom: "-40px",
-        overflow: "hidden",
-      },
-      parentElement: { getBoundingClientRect: () => ({ top: 0 }) },
-      getBoundingClientRect: () => ({
-        top,
-        bottom: top + 40,
-        left,
-        right: left + 20,
-      }),
-    };
-  }
-  const same = [
-    harness(80, 0),
-    harness(80, 20),
-    harness(80, 40),
-    harness(80, 60),
-    harness(80, 80),
+test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient ensuite", () => {
+  const blocks = [
+    { employee: "EMP-1", title: "A" },
+    { employee: "EMP-2", title: "B" },
   ];
-  const col = {
-    style: {},
-    querySelectorAll: (sel) =>
-      sel === ".fc-timegrid-event-harness" ? same : [],
-  };
-  const body = {
-    style: {},
-    classList: { contains: (name) => name === "fc-timegrid-body" },
-  };
-  const root = {
-    querySelectorAll(sel) {
-      if (sel === ".fc-timegrid-col-events") return [col];
-      if (sel.includes(".fc-scroller")) return [body];
-      return [];
-    },
-  };
-  assert.equal(fitStackedTimeGrid(root, 390), 5);
-  same.forEach((item) => {
-    assert.equal(item.style.left, "0px");
-    assert.equal(item.style.width, "100%");
-    assert.ok(parseFloat(item.style.height) >= 54);
-    assert.equal(item.style.overflow, "visible");
-  });
-  const bottoms = same.map(
-    (item) => parseFloat(item.style.top) + parseFloat(item.style.height)
+  assert.equal(
+    visibleBlocks(blocks, ["EMP-2"], { mine: true, myEmployee: "EMP-1" })[0]
+      .title,
+    "A"
   );
-  assert.ok(parseFloat(col.style.minHeight) >= Math.max(...bottoms));
-  assert.equal(col.style.overflow, "visible");
-  assert.equal(body.style.overflow, "visible");
-  assert.equal(fitStackedTimeGrid(root, 1280), 0);
+  assert.equal(
+    visibleBlocks(blocks, ["EMP-2"], { mine: false, myEmployee: "EMP-1" })
+      .length,
+    1
+  );
+  assert.equal(
+    visibleBlocks(blocks, [], { mine: true, myEmployee: "" }).length,
+    2
+  );
+});
+
+test("un même créneau mobile reste un bloc sur la vraie plage horaire", () => {
+  const people = ["Alice", "Bruno", "Chloé", "David", "Emma"].map(
+    (name, index) => ({
+      name: "EV03627",
+      title: "Pose vitrage — Dupont",
+      start: "2026-12-02T09:00:00",
+      end: "2026-12-02T11:00:00",
+      employee: `EMP-${index + 1}`,
+      employee_name: name,
+      color: "#e53935",
+    })
+  );
+  const grouped = groupSameSlotBlocks(
+    people.concat({
+      name: "EV-LIV",
+      title: "Livraison",
+      start: "2026-12-02T14:00:00",
+      end: "2026-12-02T15:00:00",
+      employee: "EMP-2",
+      employee_name: "Bruno",
+      color: "#1e88e5",
+    })
+  );
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].grouped, true);
+  assert.equal(grouped[0].start, "2026-12-02T09:00:00");
+  assert.equal(grouped[0].end, "2026-12-02T11:00:00");
+  assert.equal(grouped[0].people.length, 5);
+  const painted = toCalendarEvent(grouped[0], { canWrite: true });
+  assert.equal(painted.start, "2026-12-02T09:00:00");
+  assert.equal(painted.end, "2026-12-02T11:00:00");
+  assert.equal(painted.extendedProps.grouped, true);
+  assert.equal(painted.extendedProps.name, "EV03627");
 });
 
 test("la route calendrier Event part vers Planning, l'ancien reste sur demande", () => {
@@ -296,6 +299,43 @@ test("la route calendrier Event part vers Planning, l'ancien reste sur demande",
     "/desk/planning"
   );
   assert.equal(planningHref("/app/event"), "/app/planning");
+  [
+    ["/desk/event/view/calendar", ""],
+    ["/desk/event/view/calendar", "?foo=1"],
+    ["/desk/event/view/calendar/default", "?start=2026-12-02"],
+    ["/app/event/view/calendar", ""],
+    ["/app/event/view/calendar", "?x=1"],
+    ["/app/event/view/calendar/default", ""],
+    ["/desk/v-and-t/event/view/calendar/default", "?from=sidebar"],
+  ].forEach(([pathname, search]) => {
+    assert.equal(
+      shouldRedirectCalendarLocation(pathname, search),
+      "planning",
+      pathname + search
+    );
+    assert.equal(isCalendarHref(`${pathname}${search}`), true);
+  });
+  assert.equal(shouldRedirectCalendarLocation("/desk/event/EV03627", ""), null);
+  assert.equal(shouldRedirectCalendarLocation("/desk/planning", ""), null);
+  assert.equal(
+    shouldRedirectCalendarLocation("/desk/event/view/calendar", "?legacy=1", {
+      legacy: true,
+    }),
+    null
+  );
+  assert.equal(
+    calendarRedirectTarget(["event", "view", "calendar"]),
+    "planning"
+  );
+  assert.equal(
+    calendarRedirectTarget(["event", "view", "calendar", "default"]),
+    "planning"
+  );
+  assert.equal(
+    calendarRedirectTarget(["/desk/event/view/calendar?foo=1"]),
+    "planning"
+  );
+  assert.equal(isEventCalendarDeskRoute("event/view/calendar?start=1"), true);
   const storage = memoryStorage();
   armLegacyCalendar(storage);
   assert.equal(readLegacyBypass(storage, ""), true);

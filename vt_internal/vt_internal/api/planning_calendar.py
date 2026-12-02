@@ -8,7 +8,6 @@
 # Events déjà renvoyés : un bloc par employé, couleur de cet employé.
 
 import datetime
-import json
 
 import frappe
 
@@ -22,7 +21,6 @@ from vt_internal.vt_internal.utils.event_employees import (
 )
 
 DEFAULT_STATUSES = ("Open", "Completed", "Closed")
-ALL_STATUSES = ("Open", "Completed", "Closed", "Cancelled")
 
 _EVENT_FIELDS = (
 	"name",
@@ -96,34 +94,10 @@ def _window(start, end):
 	return start_dt, end_dt
 
 
-def _parse_list(value):
-	if value in (None, "", [], (), {}):
-		return []
-	if isinstance(value, str):
-		text = value.strip()
-		if not text:
-			return []
-		if text[0] in "[{":
-			try:
-				value = json.loads(text)
-			except Exception:
-				value = [part.strip() for part in text.split(",")]
-		else:
-			value = [part.strip() for part in text.split(",")]
-	if isinstance(value, list | tuple):
-		return [str(part).strip() for part in value if str(part).strip()]
-	return []
-
-
 def resolve_status_filter(statuses=None, include_cancelled=False):
-	"""Annulés masqués tant que le client ne les demande pas."""
-	chosen = [status for status in _parse_list(statuses) if status in ALL_STATUSES]
-	if chosen:
-		return chosen
-	base = list(DEFAULT_STATUSES)
-	if include_cancelled in (True, 1, "1", "true", "True", "yes"):
-		base.append("Cancelled")
-	return base
+	"""Les annulés ne sont jamais renvoyés. Pas de filtre de statut dans l'UI."""
+	del statuses, include_cancelled
+	return list(DEFAULT_STATUSES)
 
 
 def _clean_company(company):
@@ -521,6 +495,28 @@ def _companies():
 	return names
 
 
+def _my_employee():
+	"""Employé lié à la session (Employee.user_id). None s'il n'y en a pas."""
+	user = _session_user()
+	if not user or user == "Guest":
+		return None
+	try:
+		row = frappe.db.get_value(
+			"Employee",
+			{"user_id": user},
+			["name", "employee_name"],
+			as_dict=True,
+		)
+	except Exception:
+		return None
+	if not isinstance(row, dict) or not row.get("name"):
+		return None
+	return {
+		"name": row.get("name"),
+		"employee_name": row.get("employee_name") or row.get("name"),
+	}
+
+
 def _can_write():
 	checker = getattr(frappe, "has_permission", None)
 	if not callable(checker):
@@ -567,8 +563,9 @@ def get_planning_events(start, end, company=None, statuses=None, include_cancell
 		"events": blocks,
 		"employees": build_employee_rows(count_rows, details),
 		"companies": _companies(),
-		"statuses": list(ALL_STATUSES),
+		"statuses": list(DEFAULT_STATUSES),
 		"active_statuses": status_filter,
+		"my_employee": _my_employee(),
 		"can_write": _can_write(),
 		"start": window_start.date().isoformat(),
 		"end": window_end.date().isoformat(),

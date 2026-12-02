@@ -7,7 +7,6 @@
 import { createApp, reactive } from "vue";
 import PlanningApp from "./planning/PlanningApp.vue";
 import { formatFrappeDateTime, loadPlanningState, savePlanningState } from "./planning/helpers.js";
-import { armLegacyCalendar } from "./planning/redirect.js";
 
 const API = "vt_internal.vt_internal.api.planning_calendar.get_planning_events";
 const MOVE = "vt_internal.vt_internal.api.planning_calendar.move_planning_event";
@@ -35,20 +34,20 @@ class PlanningView {
 			blocks: [],
 			employees: [],
 			companies: [],
+			myEmployee: null,
 			canWrite: false,
 			rangeStart: "",
 			rangeEnd: "",
 			filters: {
 				company: saved.company,
 				unchecked: saved.unchecked,
-				statuses: saved.statuses,
+				mine: saved.mine,
 				view: saved.view,
 				date: saved.date,
 			},
 			persist: () => this.persist(),
 			reload: (start, end) => this.reload(start, end),
 			openEvent: (name, title) => this.openEvent(name, title),
-			openLegacy: () => this.openLegacy(),
 			createEvent: (opts) => this.createEvent(opts),
 			moveEvent: (payload) => this.moveEvent(payload),
 		});
@@ -74,22 +73,11 @@ class PlanningView {
 				"refresh"
 			);
 		}
-		if (this.page.add_menu_item) {
-			this.page.add_menu_item(__("Ancien calendrier"), () => this.openLegacy());
-		}
 	}
 
 	openEvent(name, title) {
 		const open = frappe.vt && frappe.vt.open_event_drawer;
 		if (typeof open === "function") open(name, title);
-	}
-
-	openLegacy() {
-		armLegacyCalendar(window.sessionStorage);
-		if (frappe.vt && typeof frappe.vt.arm_legacy_calendar === "function") {
-			frappe.vt.arm_legacy_calendar();
-		}
-		frappe.set_route("List", "Event", "Calendar");
 	}
 
 	createEvent(opts) {
@@ -132,13 +120,13 @@ class PlanningView {
 				start,
 				end,
 				company: filters.company || undefined,
-				statuses: JSON.stringify(filters.statuses || []),
 			},
 			callback: (r) => {
 				const message = (r && r.message) || {};
 				this.store.blocks = message.events || [];
 				this.store.employees = message.employees || [];
 				this.store.companies = message.companies || this.store.companies;
+				this.store.myEmployee = message.my_employee || null;
 				this.store.canWrite = Boolean(message.can_write);
 				this.store.loading = false;
 			},
