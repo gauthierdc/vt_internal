@@ -283,12 +283,13 @@ export function finishCalendarEmployeeFetch(book, rangeKey, ok) {
  * Cinq employés dépassent le bord droit. On les empile, pleine largeur,
  * dans la hauteur du créneau (au moins 22px chacun).
  */
-export function stackTimeGridHarnesses(harnesses) {
+export function stackTimeGridHarnesses(harnesses, minHeight = 22) {
 	if (!Array.isArray(harnesses) || harnesses.length < 2) return 0;
-	const MIN = 22;
+	const MIN = Number(minHeight) >= 16 ? Number(minHeight) : 22;
 	const groups = new Map();
 	harnesses.forEach((harness) => {
-		if (!harness || typeof harness.getBoundingClientRect !== "function" || !harness.style) return;
+		if (!harness || typeof harness.getBoundingClientRect !== "function" || !harness.style)
+			return;
 		const rect = harness.getBoundingClientRect();
 		const key = String(Math.round(rect.top));
 		if (!groups.has(key)) groups.set(key, []);
@@ -321,14 +322,14 @@ export function stackTimeGridHarnesses(harnesses) {
 	return changed;
 }
 
-export function stackMobileTimeGrid(root, width) {
+export function stackMobileTimeGrid(root, width, minHeight = 22) {
 	const viewport = Number(width);
 	if (!root || !Number.isFinite(viewport) || viewport >= 768) return 0;
 	if (typeof root.querySelectorAll !== "function") return 0;
 	let changed = 0;
 	root.querySelectorAll(".fc-timegrid-col-events").forEach((col) => {
 		const harnesses = Array.from(col.querySelectorAll(".fc-timegrid-event-harness"));
-		changed += stackTimeGridHarnesses(harnesses);
+		changed += stackTimeGridHarnesses(harnesses, minHeight);
 	});
 	return changed;
 }
@@ -471,8 +472,7 @@ export function hideEventCalendarListSidebar(root) {
 }
 
 export function attachCalendarEmployeeHelpers(target) {
-	const root =
-		target || (typeof frappe !== "undefined" ? (frappe.vt = frappe.vt || {}) : {});
+	const root = target || (typeof frappe !== "undefined" ? (frappe.vt = frappe.vt || {}) : {});
 	const dest = (root.calendar_employees = root.calendar_employees || {});
 	dest.serializeCalendarDate = serializeCalendarDate;
 	dest.sanitizeCalendarFilters = sanitizeCalendarFilters;

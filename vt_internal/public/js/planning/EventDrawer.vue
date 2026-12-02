@@ -5,7 +5,10 @@
 			<section v-if="open" class="vtc-detail" role="dialog" aria-modal="true">
 				<div class="vtc-detail-grip" v-if="isMobile"></div>
 				<div class="vtc-detail-head">
-					<span class="vtc-swatch" :style="{ background: (detail && detail.color) || '#1e88e5' }"></span>
+					<span
+						class="vtc-swatch"
+						:style="{ background: (detail && detail.color) || '#1e88e5' }"
+					></span>
 					<h2 class="vtc-detail-title">{{ (detail && detail.subject) || title }}</h2>
 					<button class="vtc-icon ghost" :aria-label="__('Fermer')" @click="close">
 						<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -28,7 +31,9 @@
 						<div class="vtc-desc" v-html="eventDescHtml"></div>
 					</div>
 					<div v-if="linkedDescHtml" class="vtc-block">
-						<div class="vtc-block-label">{{ __("Description") }} · {{ linkedLabel }}</div>
+						<div class="vtc-block-label">
+							{{ __("Description") }} · {{ linkedLabel }}
+						</div>
 						<div class="vtc-desc linked" v-html="linkedDescHtml"></div>
 					</div>
 
@@ -39,10 +44,20 @@
 						@click="startTimer"
 					>
 						<span class="ic">▶</span>
-						{{ detail.fdt ? __('Démarrer le chrono (chantier)') : __('Démarrer le chrono (visite)') }}
+						{{
+							detail.fdt
+								? __("Démarrer le chrono (chantier)")
+								: __("Démarrer le chrono (visite)")
+						}}
 					</button>
 
-					<a v-if="detail.address_display" class="vtc-action" :href="mapsUrl(detail.address_display)" target="_blank" rel="noopener">
+					<a
+						v-if="detail.address_display"
+						class="vtc-action"
+						:href="mapsUrl(detail.address_display)"
+						target="_blank"
+						rel="noopener"
+					>
 						<span class="ic">📍</span>{{ detail.address_display }}
 					</a>
 					<a v-if="detail.phone" class="vtc-action" :href="`tel:${detail.phone}`">
@@ -50,8 +65,20 @@
 					</a>
 
 					<div class="vtc-links" v-if="detail.fdt || detail.vt">
-						<button v-if="detail.fdt" class="vtc-chip" @click="openForm('Fiche de travail', detail.fdt)">🔧 {{ __('Fiche de travail') }}</button>
-						<button v-if="detail.vt" class="vtc-chip" @click="openForm('Visite Technique', detail.vt)">🔍 {{ __('Visite technique') }}</button>
+						<button
+							v-if="detail.fdt"
+							class="vtc-chip"
+							@click="openForm('Fiche de travail', detail.fdt)"
+						>
+							🔧 {{ __("Fiche de travail") }}
+						</button>
+						<button
+							v-if="detail.vt"
+							class="vtc-chip"
+							@click="openForm('Visite Technique', detail.vt)"
+						>
+							🔍 {{ __("Visite technique") }}
+						</button>
 					</div>
 
 					<button class="vtc-action subtle" @click="openForm('Event', detail.name)">
@@ -109,18 +136,28 @@ const whenText = computed(() => {
 	const s = parseDt(d.starts_on);
 	const e = parseDt(d.ends_on);
 	if (!s) return "";
-	const dateF = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+	const dateF = new Intl.DateTimeFormat("fr-FR", {
+		weekday: "long",
+		day: "numeric",
+		month: "long",
+	});
 	const timeF = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
 	if (d.all_day) return cap(dateF.format(s));
 	let out = `${cap(dateF.format(s))} · ${timeF.format(s)}`;
-	if (e) out += sameDay(s, e) ? ` – ${timeF.format(e)}` : ` → ${cap(dateF.format(e))} ${timeF.format(e)}`;
+	if (e)
+		out += sameDay(s, e)
+			? ` – ${timeF.format(e)}`
+			: ` → ${cap(dateF.format(e))} ${timeF.format(e)}`;
 	return out;
 });
 // Descriptions en HTML (rich text), rendues telles quelles comme dans le
 // formulaire Event. Renvoie "" si le contenu est vide (ex: "<div><br></div>").
 const cleanHtml = (html) => {
 	if (!html) return "";
-	const plain = html.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim();
+	const plain = html
+		.replace(/<[^>]*>/g, "")
+		.replace(/&nbsp;/g, " ")
+		.trim();
 	return plain ? html : "";
 };
 const eventDescHtml = computed(() => cleanHtml(detail.value && detail.value.event_description));
@@ -128,6 +165,16 @@ const linkedDescHtml = computed(() => cleanHtml(detail.value && detail.value.lin
 const linkedLabel = computed(() => {
 	const d = detail.value || {};
 	return d.fdt ? __("Fiche de travail") : d.vt ? __("Visite technique") : __("Lié");
+});
+
+watch(open, (isOpen) => {
+	if (typeof document === "undefined" || !document.body) return;
+	document.body.classList.toggle("vt-event-drawer-open", Boolean(isOpen));
+});
+onUnmounted(() => {
+	if (typeof document !== "undefined" && document.body) {
+		document.body.classList.remove("vt-event-drawer-open");
+	}
 });
 
 watch(
@@ -158,7 +205,10 @@ watch(
 				detail.value = d;
 			})
 			.catch(() => {
-				frappe.show_alert({ message: __("Impossible de charger l'événement"), indicator: "red" });
+				frappe.show_alert({
+					message: __("Impossible de charger l'événement"),
+					indicator: "red",
+				});
 				open.value = false;
 			})
 			.finally(() => (loading.value = false));
@@ -207,7 +257,13 @@ function startTimer() {
 </script>
 
 <style scoped>
-.vtc-scrim { position: fixed; inset: 0; background: rgba(12, 18, 25, 0.32); z-index: 1029; backdrop-filter: blur(1px); }
+.vtc-scrim {
+	position: fixed;
+	inset: 0;
+	background: rgba(12, 18, 25, 0.32);
+	z-index: 1029;
+	backdrop-filter: blur(1px);
+}
 .vtc-detail {
 	position: fixed;
 	z-index: 1030;
@@ -217,14 +273,19 @@ function startTimer() {
 	gap: 12px;
 	padding: 20px;
 	overflow-y: auto;
-	top: 0; left: 0; bottom: 0;
+	top: 0;
+	left: 0;
+	bottom: 0;
 	width: min(420px, 94vw);
 	border-right: 1px solid var(--border-color, #e2e6ea);
 	box-shadow: 10px 0 40px rgba(0, 0, 0, 0.16);
 	font-family: var(--font-stack, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
 }
 .is-mobile .vtc-detail {
-	top: auto; left: 0; right: 0; bottom: 0;
+	top: auto;
+	left: 0;
+	right: 0;
+	bottom: 0;
 	width: auto;
 	max-height: 82vh;
 	border-right: none;
@@ -232,57 +293,228 @@ function startTimer() {
 	box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.2);
 	padding-bottom: max(20px, env(safe-area-inset-bottom));
 }
-.vtc-detail-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border-color, #d1d8dd); margin: -6px auto 4px; }
-.vtc-detail-head { display: flex; align-items: flex-start; gap: 10px; }
-.vtc-swatch { width: 14px; height: 14px; border-radius: 4px; margin-top: 5px; flex: none; }
-.vtc-detail-title { margin: 0; font-size: 20px; font-weight: 680; line-height: 1.25; color: var(--text-color, #1f272e); flex: 1; }
+.vtc-detail-grip {
+	width: 40px;
+	height: 4px;
+	border-radius: 2px;
+	background: var(--border-color, #d1d8dd);
+	margin: -6px auto 4px;
+}
+.vtc-detail-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.vtc-swatch {
+	width: 14px;
+	height: 14px;
+	border-radius: 4px;
+	margin-top: 5px;
+	flex: none;
+}
+.vtc-detail-title {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 680;
+	line-height: 1.25;
+	color: var(--text-color, #1f272e);
+	flex: 1;
+}
 .vtc-icon {
-	display: inline-flex; align-items: center; justify-content: center;
-	width: 34px; height: 34px; border-radius: 9px; border: 1px solid transparent;
-	background: transparent; color: var(--text-color, #1f272e); cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 34px;
+	height: 34px;
+	border-radius: 9px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--text-color, #1f272e);
+	cursor: pointer;
 }
-.vtc-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.vtc-icon:hover { background: var(--control-bg, #f4f5f6); }
-.vtc-when { margin: 0; font-size: 14px; color: var(--text-muted, #6c7680); text-transform: capitalize; }
-.vtc-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.vtc-tag { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--control-bg, #eef1f3); color: var(--text-muted, #6c7680); }
-.vtc-block { display: flex; flex-direction: column; gap: 5px; }
-.vtc-block-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted, #6c7680); font-weight: 600; }
-.vtc-desc { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text-color, #1f272e); background: var(--control-bg, #f6f7f8); border-radius: 10px; padding: 10px 12px; max-height: 180px; overflow-y: auto; }
-.vtc-desc.linked { background: color-mix(in srgb, #1e88e5 7%, var(--control-bg, #f6f7f8)); border-left: 3px solid #1e88e5; border-radius: 4px 10px 10px 4px; }
-.vtc-desc :deep(p) { margin: 0 0 6px; }
-.vtc-desc :deep(p:last-child) { margin-bottom: 0; }
-.vtc-desc :deep(img) { max-width: 100%; height: auto; border-radius: 6px; }
-.vtc-desc :deep(ul), .vtc-desc :deep(ol) { margin: 4px 0; padding-left: 18px; }
-.vtc-desc :deep(a) { color: #1e88e5; }
+.vtc-icon svg {
+	width: 20px;
+	height: 20px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.vtc-icon:hover {
+	background: var(--control-bg, #f4f5f6);
+}
+.vtc-when {
+	margin: 0;
+	font-size: 14px;
+	color: var(--text-muted, #6c7680);
+	text-transform: capitalize;
+}
+.vtc-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.vtc-tag {
+	font-size: 12px;
+	font-weight: 600;
+	padding: 3px 10px;
+	border-radius: 999px;
+	background: var(--control-bg, #eef1f3);
+	color: var(--text-muted, #6c7680);
+}
+.vtc-block {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+.vtc-block-label {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--text-muted, #6c7680);
+	font-weight: 600;
+}
+.vtc-desc {
+	margin: 0;
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--text-color, #1f272e);
+	background: var(--control-bg, #f6f7f8);
+	border-radius: 10px;
+	padding: 10px 12px;
+	max-height: 180px;
+	overflow-y: auto;
+}
+.vtc-desc.linked {
+	background: color-mix(in srgb, #1e88e5 7%, var(--control-bg, #f6f7f8));
+	border-left: 3px solid #1e88e5;
+	border-radius: 4px 10px 10px 4px;
+}
+.vtc-desc :deep(p) {
+	margin: 0 0 6px;
+}
+.vtc-desc :deep(p:last-child) {
+	margin-bottom: 0;
+}
+.vtc-desc :deep(img) {
+	max-width: 100%;
+	height: auto;
+	border-radius: 6px;
+}
+.vtc-desc :deep(ul),
+.vtc-desc :deep(ol) {
+	margin: 4px 0;
+	padding-left: 18px;
+}
+.vtc-desc :deep(a) {
+	color: #1e88e5;
+}
 .vtc-action {
-	display: flex; align-items: center; gap: 10px; width: 100%;
-	padding: 12px 14px; border-radius: 11px; font-size: 14px; font-weight: 560;
-	text-decoration: none; cursor: pointer;
-	border: 1px solid var(--border-color, #e2e6ea); background: var(--card-bg, #fff);
-	color: var(--text-color, #1f272e); text-align: left; transition: background 0.12s;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 12px 14px;
+	border-radius: 11px;
+	font-size: 14px;
+	font-weight: 560;
+	text-decoration: none;
+	cursor: pointer;
+	border: 1px solid var(--border-color, #e2e6ea);
+	background: var(--card-bg, #fff);
+	color: var(--text-color, #1f272e);
+	text-align: left;
+	transition: background 0.12s;
 }
-.vtc-action .ic { flex: none; font-size: 15px; }
-.vtc-action:hover { background: var(--control-bg, #f4f5f6); }
-.vtc-action.primary { background: #1e88e5; border-color: #1e88e5; color: #fff; justify-content: center; font-weight: 640; }
-.vtc-action.primary:disabled { opacity: 0.6; cursor: default; }
-.vtc-action.subtle { justify-content: center; color: var(--text-muted, #6c7680); border-style: dashed; }
-.vtc-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.vtc-action .ic {
+	flex: none;
+	font-size: 15px;
+}
+.vtc-action:hover {
+	background: var(--control-bg, #f4f5f6);
+}
+.vtc-action.primary {
+	background: #1e88e5;
+	border-color: #1e88e5;
+	color: #fff;
+	justify-content: center;
+	font-weight: 640;
+}
+.vtc-action.primary:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+.vtc-action.subtle {
+	justify-content: center;
+	color: var(--text-muted, #6c7680);
+	border-style: dashed;
+}
+.vtc-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
 .vtc-chip {
-	flex: 1; min-width: 130px; padding: 10px 12px; border-radius: 10px;
-	border: 1px solid var(--border-color, #e2e6ea); background: var(--card-bg, #fff);
-	color: var(--text-color, #1f272e); font-size: 13px; font-weight: 560; cursor: pointer;
+	flex: 1;
+	min-width: 130px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1px solid var(--border-color, #e2e6ea);
+	background: var(--card-bg, #fff);
+	color: var(--text-color, #1f272e);
+	font-size: 13px;
+	font-weight: 560;
+	cursor: pointer;
 }
-.vtc-chip:hover { background: var(--control-bg, #f4f5f6); }
-.vtc-skel { height: 16px; border-radius: 6px; background: linear-gradient(90deg, var(--control-bg, #eef1f3), var(--border-color, #e2e6ea), var(--control-bg, #eef1f3)); background-size: 200% 100%; animation: vtc-shimmer 1.2s infinite; }
-.vtc-skel.short { width: 60%; }
-@keyframes vtc-shimmer { to { background-position: -200% 0; } }
-.vtc-drawer-enter-active, .vtc-drawer-leave-active { transition: transform 0.24s ease; }
-.vtc-drawer-enter-from, .vtc-drawer-leave-to { transform: translateX(-100%); }
-.vtc-sheet-enter-active, .vtc-sheet-leave-active { transition: transform 0.26s ease; }
-.vtc-sheet-enter-from, .vtc-sheet-leave-to { transform: translateY(100%); }
+.vtc-chip:hover {
+	background: var(--control-bg, #f4f5f6);
+}
+.vtc-skel {
+	height: 16px;
+	border-radius: 6px;
+	background: linear-gradient(
+		90deg,
+		var(--control-bg, #eef1f3),
+		var(--border-color, #e2e6ea),
+		var(--control-bg, #eef1f3)
+	);
+	background-size: 200% 100%;
+	animation: vtc-shimmer 1.2s infinite;
+}
+.vtc-skel.short {
+	width: 60%;
+}
+@keyframes vtc-shimmer {
+	to {
+		background-position: -200% 0;
+	}
+}
+.vtc-drawer-enter-active,
+.vtc-drawer-leave-active {
+	transition: transform 0.24s ease;
+}
+.vtc-drawer-enter-from,
+.vtc-drawer-leave-to {
+	transform: translateX(-100%);
+}
+.vtc-sheet-enter-active,
+.vtc-sheet-leave-active {
+	transition: transform 0.26s ease;
+}
+.vtc-sheet-enter-from,
+.vtc-sheet-leave-to {
+	transform: translateY(100%);
+}
 @media (prefers-reduced-motion: reduce) {
-	.vtc-drawer-enter-active, .vtc-drawer-leave-active, .vtc-sheet-enter-active, .vtc-sheet-leave-active { transition: none; }
-	.vtc-skel { animation: none; }
+	.vtc-drawer-enter-active,
+	.vtc-drawer-leave-active,
+	.vtc-sheet-enter-active,
+	.vtc-sheet-leave-active {
+		transition: none;
+	}
+	.vtc-skel {
+		animation: none;
+	}
 }
 </style>

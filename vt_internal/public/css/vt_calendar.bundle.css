@@ -235,3 +235,43 @@ body.vt-event-calendar-page .layout-main-section-wrapper {
 		white-space: normal;
 	}
 }
+
+/* Page Planning : le document scrolle, le drawer ne cale pas la page. */
+body.vt-planning-page {
+	overflow-y: auto !important;
+}
+
+@media (min-width: 769px) {
+	body.vt-event-drawer-open .vtp {
+		margin-left: min(420px, 94vw);
+		max-width: calc(100% - min(420px, 94vw));
+	}
+}
+
+@media (max-width: 768px) {
+	body.vt-planning-page,
+	body.vt-planning-page .page-body,
+	body.vt-planning-page .page-content,
+	body.vt-planning-page .layout-main,
+	body.vt-planning-page .layout-main-section-wrapper,
+	body.vt-planning-page .layout-main-section {
+		overflow: visible !important;
+		height: auto !important;
+		max-height: none !important;
+	}
+
+	body.vt-planning-page .fc .fc-scroller,
+	body.vt-planning-page .fc .fc-scroller-harness,
+	body.vt-planning-page .fc .fc-view-harness {
+		overflow: visible !important;
+		height: auto !important;
+	}
+
+	body.vt-planning-page .fc .fc-timegrid-event .vt-fc-title,
+	body.vt-planning-page .fc .fc-timegrid-event .vt-fc-time,
+	body.vt-planning-page .fc .fc-timegrid-event .vt-fc-who {
+		font-size: 12px;
+		line-height: 1.2;
+		white-space: normal;
+	}
+}

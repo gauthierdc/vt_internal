@@ -1,0 +1,386 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  armLegacyCalendar,
+  calendarRedirectTarget,
+  consumeLegacyBypass,
+  isCalendarHref,
+  isEventCalendarDeskRoute,
+  isPlanningRoute,
+  LEGACY_CALENDAR_KEY,
+  planningHref,
+  readLegacyBypass,
+  shouldRedirectCalendarLocation,
+} from "./planning/redirect.js";
+import {
+  employeeFilterLabel,
+  formatFrappeDateTime,
+  eventClickAction,
+  groupSameSlotBlocks,
+  initialPlanningView,
+  loadPlanningState,
+  newEventOptions,
+  paintBlockColor,
+  savePlanningState,
+  slotBounds,
+  soleEmployee,
+  textColorForHex,
+  toCalendarEvent,
+  visibleBlocks,
+} from "./planning/helpers.js";
+
+function memoryStorage(initial = {}) {
+  const data = { ...initial };
+  return {
+    getItem: (key) => (key in data ? data[key] : null),
+    setItem: (key, value) => {
+      data[key] = String(value);
+    },
+    removeItem: (key) => {
+      delete data[key];
+    },
+    data,
+  };
+}
+
+test("la vue par défaut est le jour sur mobile et la semaine sur desktop", () => {
+  assert.equal(initialPlanningView(390, ""), "timeGridDay");
+  assert.equal(initialPlanningView(1280, ""), "timeGridWeek");
+  assert.equal(initialPlanningView(390, "dayGridMonth"), "dayGridMonth");
+  assert.equal(initialPlanningView(1280, "nope"), "timeGridWeek");
+});
+
+test("les filtres sont mémorisés par utilisateur", () => {
+  const storage = memoryStorage();
+  assert.equal(
+    savePlanningState(storage, "alice@vt.test", {
+      view: "timeGridDay",
+      company: "Verre & Transparence",
+      unchecked: ["EMP-2"],
+      mine: true,
+      statuses: ["Cancelled"],
+      date: "2026-12-02",
+    }),
+    true
+  );
+  const raw = JSON.parse(storage.data["vt-planning:alice@vt.test"]);
+  assert.equal(raw.statuses, undefined);
+  const alice = loadPlanningState(storage, "alice@vt.test");
+  assert.equal(alice.view, "timeGridDay");
+  assert.equal(alice.company, "Verre & Transparence");
+  assert.deepEqual(alice.unchecked, ["EMP-2"]);
+  assert.equal(alice.mine, true);
+  assert.equal(alice.statuses, undefined);
+  assert.equal(alice.date, "2026-12-02");
+  const bob = loadPlanningState(storage, "bob@vt.test");
+  assert.equal(bob.view, "");
+  assert.equal(bob.mine, false);
+  assert.equal(
+    loadPlanningState(
+      memoryStorage({ "vt-planning:alice@vt.test": "{" }),
+      "alice@vt.test"
+    ).company,
+    ""
+  );
+});
+
+test("la couleur employé reste un aplat lisible", () => {
+  const yellow = paintBlockColor("#FFEE00");
+  assert.equal(yellow.backgroundColor, "#ffee00");
+  assert.equal(yellow.textColor, "#1f1f1f");
+  assert.equal(textColorForHex("#0b3d91"), "#ffffff");
+  const event = toCalendarEvent(
+    {
+      id: "EV03627::2026-12-02 09:00:00::EMP-1",
+      name: "EV03627",
+      title: "Pose vitrage",
+      start: "2026-12-02T09:00:00",
+      end: "2026-12-02T11:00:00",
+      color: "#e53935",
+      employee: "EMP-1",
+      employee_name: "Alice Martin",
+      repeat: false,
+    },
+    { canWrite: true }
+  );
+  assert.equal(event.backgroundColor, "#e53935");
+  assert.equal(event.textColor, "#ffffff");
+  assert.equal(event.extendedProps.name, "EV03627");
+  assert.equal(event.editable, true);
+  const repeat = toCalendarEvent(
+    {
+      ...event,
+      repeat: true,
+      color: "#e53935",
+      name: "EV-REP",
+      employee: "EMP-1",
+    },
+    { canWrite: true }
+  );
+  assert.equal(repeat.editable, false);
+});
+
+test("le filtre employés masque les blocs et ne préremplit que s'il en reste un", () => {
+  const blocks = [
+    { employee: "EMP-1", title: "A" },
+    { employee: "EMP-2", title: "B" },
+    { employee: "", title: "C" },
+  ];
+  assert.equal(visibleBlocks(blocks, ["EMP-2"]).length, 2);
+  assert.equal(soleEmployee([{ name: "EMP-1" }, { name: "EMP-2" }], []), "");
+  assert.equal(
+    soleEmployee([{ name: "EMP-1" }, { name: "EMP-2" }], ["EMP-2"]),
+    "EMP-1"
+  );
+  assert.equal(
+    employeeFilterLabel(
+      [
+        { name: "EMP-1", employee_name: "Alice" },
+        { name: "EMP-2", employee_name: "Bruno" },
+      ],
+      []
+    ),
+    "Tous"
+  );
+  assert.equal(
+    employeeFilterLabel(
+      [
+        { name: "EMP-1", employee_name: "Alice" },
+        { name: "EMP-2", employee_name: "Bruno" },
+      ],
+      ["EMP-1", "EMP-2"]
+    ),
+    "Aucun"
+  );
+  assert.match(
+    employeeFilterLabel(
+      [{ name: "EMP-1" }, { name: "EMP-2" }, { name: "EMP-3" }],
+      ["EMP-3"]
+    ),
+    /2 pers/
+  );
+});
+
+test("un créneau vide préremplit les dates et l'employé filtré", () => {
+  const start = new Date(2026, 11, 2, 9, 0, 0);
+  const end = new Date(2026, 11, 2, 11, 0, 0);
+  assert.equal(formatFrappeDateTime(start), "2026-12-02 09:00:00");
+  const opts = newEventOptions({
+    start,
+    end,
+    allDay: false,
+    company: "Verre & Transparence",
+    employee: "EMP-1",
+  });
+  assert.equal(opts.starts_on, "2026-12-02 09:00:00");
+  assert.equal(opts.ends_on, "2026-12-02 11:00:00");
+  assert.equal(opts.all_day, 0);
+  assert.equal(opts.custom_company, "Verre & Transparence");
+  assert.equal(opts.custom_employé, "EMP-1");
+  const day = newEventOptions({ start, end, allDay: true });
+  assert.equal(day.starts_on, "2026-12-02");
+  assert.equal(day.custom_employé, undefined);
+});
+
+test("la grille couvre au moins 7h-19h et s'étend si un bloc sort de cette plage", () => {
+  assert.deepEqual(
+    slotBounds([{ start: "2026-12-02T09:00:00", end: "2026-12-02T11:00:00" }]),
+    {
+      slotMinTime: "07:00:00",
+      slotMaxTime: "19:00:00",
+    }
+  );
+  assert.equal(
+    slotBounds([{ start: "2026-12-02T05:15:00", end: "2026-12-02T06:00:00" }])
+      .slotMinTime,
+    "05:00:00"
+  );
+  assert.equal(
+    slotBounds([{ start: "2026-12-02T20:00:00", end: "2026-12-02T21:30:00" }])
+      .slotMaxTime,
+    "22:00:00"
+  );
+});
+
+test("sans fiche ni visite le clic ouvre la fiche Event, sinon le drawer", () => {
+  assert.equal(eventClickAction({ fdt: false, vt: false }), "form");
+  assert.equal(eventClickAction({}), "form");
+  assert.equal(eventClickAction({ fdt: true, vt: false }), "drawer");
+  assert.equal(eventClickAction({ fdt: false, vt: true }), "drawer");
+  const bare = toCalendarEvent({
+    name: "EV-BARE",
+    title: "Note",
+    start: "2026-12-02T09:00:00",
+  });
+  assert.equal(eventClickAction(bare), "form");
+  const linked = toCalendarEvent({
+    name: "EV03627",
+    title: "Pose",
+    start: "2026-12-02T09:00:00",
+    fdt: true,
+  });
+  assert.equal(eventClickAction(linked), "drawer");
+  assert.equal(linked.extendedProps.fdt, true);
+  const grouped = toCalendarEvent(
+    groupSameSlotBlocks([
+      {
+        name: "EV-1",
+        start: "2026-12-02T09:00:00",
+        end: "2026-12-02T10:00:00",
+        employee: "A",
+        vt: true,
+      },
+      {
+        name: "EV-1",
+        start: "2026-12-02T09:00:00",
+        end: "2026-12-02T10:00:00",
+        employee: "B",
+        vt: true,
+      },
+    ])[0]
+  );
+  assert.equal(eventClickAction(grouped), "drawer");
+});
+
+test("Mon calendrier ne garde que l'employé lié, le filtre précédent revient ensuite", () => {
+  const blocks = [
+    { employee: "EMP-1", title: "A" },
+    { employee: "EMP-2", title: "B" },
+  ];
+  assert.equal(
+    visibleBlocks(blocks, ["EMP-2"], { mine: true, myEmployee: "EMP-1" })[0]
+      .title,
+    "A"
+  );
+  assert.equal(
+    visibleBlocks(blocks, ["EMP-2"], { mine: false, myEmployee: "EMP-1" })
+      .length,
+    1
+  );
+  assert.equal(
+    visibleBlocks(blocks, [], { mine: true, myEmployee: "" }).length,
+    2
+  );
+});
+
+test("un même créneau mobile reste un bloc sur la vraie plage horaire", () => {
+  const people = ["Alice", "Bruno", "Chloé", "David", "Emma"].map(
+    (name, index) => ({
+      name: "EV03627",
+      title: "Pose vitrage — Dupont",
+      start: "2026-12-02T09:00:00",
+      end: "2026-12-02T11:00:00",
+      employee: `EMP-${index + 1}`,
+      employee_name: name,
+      color: "#e53935",
+    })
+  );
+  const grouped = groupSameSlotBlocks(
+    people.concat({
+      name: "EV-LIV",
+      title: "Livraison",
+      start: "2026-12-02T14:00:00",
+      end: "2026-12-02T15:00:00",
+      employee: "EMP-2",
+      employee_name: "Bruno",
+      color: "#1e88e5",
+    })
+  );
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].grouped, true);
+  assert.equal(grouped[0].start, "2026-12-02T09:00:00");
+  assert.equal(grouped[0].end, "2026-12-02T11:00:00");
+  assert.equal(grouped[0].people.length, 5);
+  const painted = toCalendarEvent(grouped[0], { canWrite: true });
+  assert.equal(painted.start, "2026-12-02T09:00:00");
+  assert.equal(painted.end, "2026-12-02T11:00:00");
+  assert.equal(painted.extendedProps.grouped, true);
+  assert.equal(painted.extendedProps.name, "EV03627");
+});
+
+test("la route calendrier Event part vers Planning, l'ancien reste sur demande", () => {
+  assert.equal(
+    isEventCalendarDeskRoute([
+      "v-and-t",
+      "event",
+      "view",
+      "calendar",
+      "default",
+    ]),
+    true
+  );
+  assert.equal(isEventCalendarDeskRoute(["List", "Event", "Calendar"]), true);
+  assert.equal(
+    isEventCalendarDeskRoute(["List", "Event", "Calendar", "default"]),
+    true
+  );
+  assert.equal(isEventCalendarDeskRoute(["planning"]), false);
+  assert.equal(isEventCalendarDeskRoute(["planning-chantiers"]), false);
+  assert.equal(isEventCalendarDeskRoute(["Form", "Event", "EV03627"]), false);
+  assert.equal(isPlanningRoute(["desk", "planning"]), true);
+  assert.equal(isPlanningRoute(["planning-chantiers"]), false);
+  assert.equal(
+    calendarRedirectTarget(["v-and-t", "event", "view", "calendar", "default"]),
+    "planning"
+  );
+  assert.equal(
+    calendarRedirectTarget(["List", "Event", "Calendar"], { legacy: true }),
+    null
+  );
+  assert.equal(calendarRedirectTarget(["planning"]), null);
+  assert.equal(
+    isCalendarHref("/desk/v-and-t/event/view/calendar/default"),
+    true
+  );
+  assert.equal(isCalendarHref("/app/event/view/calendar"), true);
+  assert.equal(isCalendarHref("/desk/event/EV03627"), false);
+  assert.equal(isCalendarHref("/desk/planning"), false);
+  assert.equal(
+    planningHref("/desk/v-and-t/event/view/calendar/default"),
+    "/desk/planning"
+  );
+  assert.equal(planningHref("/app/event"), "/app/planning");
+  [
+    ["/desk/event/view/calendar", ""],
+    ["/desk/event/view/calendar", "?foo=1"],
+    ["/desk/event/view/calendar/default", "?start=2026-12-02"],
+    ["/app/event/view/calendar", ""],
+    ["/app/event/view/calendar", "?x=1"],
+    ["/app/event/view/calendar/default", ""],
+    ["/desk/v-and-t/event/view/calendar/default", "?from=sidebar"],
+  ].forEach(([pathname, search]) => {
+    assert.equal(
+      shouldRedirectCalendarLocation(pathname, search),
+      "planning",
+      pathname + search
+    );
+    assert.equal(isCalendarHref(`${pathname}${search}`), true);
+  });
+  assert.equal(shouldRedirectCalendarLocation("/desk/event/EV03627", ""), null);
+  assert.equal(shouldRedirectCalendarLocation("/desk/planning", ""), null);
+  assert.equal(
+    shouldRedirectCalendarLocation("/desk/event/view/calendar", "?legacy=1", {
+      legacy: true,
+    }),
+    null
+  );
+  assert.equal(
+    calendarRedirectTarget(["event", "view", "calendar"]),
+    "planning"
+  );
+  assert.equal(
+    calendarRedirectTarget(["event", "view", "calendar", "default"]),
+    "planning"
+  );
+  assert.equal(
+    calendarRedirectTarget(["/desk/event/view/calendar?foo=1"]),
+    "planning"
+  );
+  assert.equal(isEventCalendarDeskRoute("event/view/calendar?start=1"), true);
+  const storage = memoryStorage();
+  armLegacyCalendar(storage);
+  assert.equal(readLegacyBypass(storage, ""), true);
+  assert.equal(consumeLegacyBypass(storage), true);
+  assert.equal(storage.getItem(LEGACY_CALENDAR_KEY), null);
+  assert.equal(readLegacyBypass(memoryStorage(), "?legacy=1"), true);
+});
