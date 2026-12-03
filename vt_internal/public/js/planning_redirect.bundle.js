@@ -1,85 +1,114 @@
-// Envoie la vue calendrier Event vers la page Planning.
-// Navigation directe (/desk|/app)/event/view/calendar, query string comprise,
-// et navigation interne (set_route, router.route, clic de lien).
+// Envoie l'accueil Event (fil d'Ariane « Événement », /app/event) et l'ancienne
+// vue calendrier vers Planning. La liste explicite reste. Le routeur d'origine
+// est toujours appelé : un return anticipé vidait la page et la laissait blanche.
 
 import {
 	armLegacyCalendar,
-	calendarRedirectTarget,
 	consumeLegacyBypass,
 	isCalendarHref,
-	isEventCalendarDeskRoute,
-	isPlanningRoute,
-	planningHref,
+	isEventHomeHref,
+	isPlanningLocation,
+	planDeskNavigation,
+	PLANNING_CANONICAL_PATH,
 	readLegacyBypass,
-	shouldRedirectCalendarLocation,
+	requestsExplicitList,
 } from "./planning/redirect.js";
 
-const state = { allowLegacy: false };
+const state = { allowLegacy: false, lock: false };
 
-function allowThisNavigation() {
-	if (state.allowLegacy) return true;
-	let search = "";
-	let store = null;
+function storage() {
 	try {
-		search = window.location.search || "";
-		store = window.sessionStorage;
+		return window.sessionStorage;
 	} catch (_e) {
-		/* pas de window */
+		return null;
 	}
-	if (readLegacyBypass(store, search)) {
-		consumeLegacyBypass(store);
+}
+
+function legacyActive(search) {
+	if (state.allowLegacy) return true;
+	if (readLegacyBypass(storage(), search || "")) {
+		consumeLegacyBypass(storage());
 		state.allowLegacy = true;
 		return true;
 	}
 	return false;
 }
 
-function currentRoute() {
-	if (frappe.get_route) return frappe.get_route();
-	return [];
-}
-
-function redirectIfNeeded(route) {
-	const parts = route || currentRoute();
-	if (isPlanningRoute(parts)) {
-		state.allowLegacy = false;
-		return false;
-	}
-	if (!isEventCalendarDeskRoute(parts)) return false;
-	const target = calendarRedirectTarget(parts, { legacy: allowThisNavigation() });
-	if (!target || !frappe.set_route) return false;
-	frappe.set_route(target);
-	return true;
-}
-
-function redirectFromAddress() {
-	let path = "";
-	let search = "";
+function locationOf() {
 	try {
-		path = window.location.pathname || "";
-		search = window.location.search || "";
+		return {
+			pathname: window.location.pathname || "",
+			search: window.location.search || "",
+		};
 	} catch (_e) {
-		return false;
+		return { pathname: "", search: "" };
 	}
-	if (!shouldRedirectCalendarLocation(path, search)) return false;
-	if (allowThisNavigation()) return false;
-	if (!frappe.set_route) return false;
-	frappe.set_route("planning");
-	return true;
 }
 
-function rewriteAnchors(root) {
+function routeOptions() {
+	try {
+		return frappe.route_options || null;
+	} catch (_e) {
+		return null;
+	}
+}
+
+function decisionFor(spec) {
+	const here = locationOf();
+	const search = spec.search != null ? spec.search : here.search;
+	const input = {
+		...spec,
+		search,
+		routeOptions: spec.routeOptions !== undefined ? spec.routeOptions : routeOptions(),
+		legacy: false,
+	};
+	if (state.lock || isPlanningLocation(input.pathname || here.pathname, input.route)) return "stay";
+	if (requestsExplicitList(input)) return "stay";
+	const decided = planDeskNavigation(input);
+	if (decided !== "planning") return decided;
+	const legacy = spec.legacy != null ? spec.legacy : legacyActive(search);
+	return legacy ? "stay" : "planning";
+}
+
+function isPlanningShortcut(args) {
+	if (args.length === 1 && typeof args[0] === "string") {
+		const path = args[0].split("?")[0].split("#")[0];
+		return path === "planning" || isPlanningLocation(path.charAt(0) === "/" ? path : `/${path}`);
+	}
+	const route = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+	return isPlanningLocation("", route);
+}
+
+/** Une seule fois, vers l'URL canonique. Jamais set_route("planning") → /desk/planning. */
+function goCanonical() {
+	if (state.lock) return;
+	state.lock = true;
+	try {
+		history.replaceState(history.state, "", PLANNING_CANONICAL_PATH);
+	} catch (_e) {
+		/* history bloquée */
+	}
+	if (frappe.router && typeof frappe.router.route === "function") frappe.router.route();
+}
+
+function releaseLock(result) {
+	const release = () => {
+		state.lock = false;
+	};
+	if (result && typeof result.then === "function") result.then(release, release);
+	else release();
+}
+
+function rewriteCalendarAnchors(root) {
 	if (!root || typeof root.querySelectorAll !== "function") return;
-	let href = "/desk/planning";
-	try {
-		href = planningHref(window.location.pathname);
-	} catch (_e) {
-		/* pathname illisible */
-	}
+	const href = PLANNING_CANONICAL_PATH;
 	root.querySelectorAll("a[href]").forEach((anchor) => {
 		if (!anchor || (anchor.dataset && anchor.dataset.vtLegacyCalendar)) return;
 		const current = anchor.getAttribute("href") || "";
-		if (!isCalendarHref(current) || current === href) return;
+		// /app/event (fil d'Ariane) et le calendrier pointent vers Planning.
+		// /app/event/view/list n'est pas réécrit.
+		if (current === href) return;
+		if (!isCalendarHref(current) && !isEventHomeHref(current)) return;
 		anchor.setAttribute("href", href);
 	});
 }
@@ -88,25 +117,46 @@ function boot() {
 	if (frappe.set_route && !frappe.set_route.__vt_planning_redirect) {
 		const original = frappe.set_route;
 		const wrapped = function (...args) {
-			const route = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-			if (!isEventCalendarDeskRoute(route)) return original.apply(this, args);
-			const target = calendarRedirectTarget(route, { legacy: allowThisNavigation() });
-			if (target) return original.call(this, target);
-			return original.apply(this, args);
+			const here = locationOf();
+			const current = frappe.get_route ? frappe.get_route() : [];
+			// set_route("planning") est l'alias /desk/planning. Dokos le réécrit
+			// vers le module et, si on le rappelle, la navigation reboucle.
+			if (isPlanningShortcut(args)) {
+				if (state.lock || isPlanningLocation(here.pathname, current)) return Promise.resolve();
+				goCanonical();
+				return Promise.resolve();
+			}
+			if (state.lock || isPlanningLocation(here.pathname, current)) {
+				return original.apply(this, args);
+			}
+			const href = args.length === 1 && typeof args[0] === "string" ? args[0] : "";
+			const route = href ? null : args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+			if (decisionFor(href ? { href } : { route }) !== "planning") {
+				return original.apply(this, args);
+			}
+			goCanonical();
+			return Promise.resolve();
 		};
 		wrapped.__vt_planning_redirect = true;
 		frappe.set_route = wrapped;
 	}
 
-	if (
-		frappe.router &&
-		typeof frappe.router.route === "function" &&
-		!frappe.router.__vt_planning_redirect
-	) {
+	if (frappe.router && typeof frappe.router.route === "function" && !frappe.router.__vt_planning_redirect) {
 		const originalRoute = frappe.router.route;
 		frappe.router.route = function () {
-			if (redirectIfNeeded(currentRoute()) || redirectFromAddress()) return;
-			return originalRoute.apply(this, arguments);
+			const here = locationOf();
+			if (isPlanningLocation(here.pathname)) state.allowLegacy = false;
+			if (!state.lock && decisionFor({ pathname: here.pathname, search: here.search }) === "planning") {
+				state.lock = true;
+				try {
+					history.replaceState(history.state, "", PLANNING_CANONICAL_PATH);
+				} catch (_e) {
+					/* history bloquée */
+				}
+			}
+			const result = originalRoute.apply(this, arguments);
+			releaseLock(result);
+			return result;
 		};
 		frappe.router.__vt_planning_redirect = true;
 	}
@@ -116,16 +166,18 @@ function boot() {
 		(ev) => {
 			const anchor = ev.target && ev.target.closest && ev.target.closest("a[href]");
 			if (!anchor || (anchor.dataset && anchor.dataset.vtLegacyCalendar)) return;
-			if (!isCalendarHref(anchor.getAttribute("href"))) return;
 			if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
+			const href = anchor.getAttribute("href") || "";
+			if (!href || href.charAt(0) === "#") return;
+			if (decisionFor({ href, routeOptions: null }) !== "planning") return;
 			ev.preventDefault();
 			ev.stopPropagation();
-			if (frappe.set_route) frappe.set_route("planning");
+			goCanonical();
 		},
 		true
 	);
 
-	rewriteAnchors(document);
+	rewriteCalendarAnchors(document);
 	if (typeof MutationObserver === "function") {
 		let pending = false;
 		const observer = new MutationObserver(() => {
@@ -133,7 +185,7 @@ function boot() {
 			pending = true;
 			const run = () => {
 				pending = false;
-				rewriteAnchors(document);
+				rewriteCalendarAnchors(document);
 			};
 			if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
 			else run();
@@ -143,8 +195,7 @@ function boot() {
 
 	if (frappe.router && typeof frappe.router.on === "function") {
 		frappe.router.on("change", () => {
-			rewriteAnchors(document);
-			if (!redirectIfNeeded(currentRoute())) redirectFromAddress();
+			rewriteCalendarAnchors(document);
 		});
 	}
 
@@ -158,7 +209,8 @@ function boot() {
 		}
 	};
 
-	if (!redirectIfNeeded(currentRoute())) redirectFromAddress();
+	const here = locationOf();
+	if (decisionFor({ pathname: here.pathname, search: here.search }) === "planning") goCanonical();
 }
 
 if (frappe.after_ajax) frappe.after_ajax(boot);

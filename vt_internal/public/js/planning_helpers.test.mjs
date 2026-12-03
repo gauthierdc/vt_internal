@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  applyRouterHook,
   armLegacyCalendar,
   calendarRedirectTarget,
   consumeLegacyBypass,
+  dispatchDeskRoute,
   isCalendarHref,
   isEventCalendarDeskRoute,
+  isEventHomeHref,
   isPlanningRoute,
   LEGACY_CALENDAR_KEY,
+  isPlanningLocation,
+  planDeskNavigation,
+  PLANNING_CANONICAL_PATH,
   planningHref,
+  requestsExplicitList,
   readLegacyBypass,
   shouldRedirectCalendarLocation,
 } from "./planning/redirect.js";
@@ -405,11 +412,9 @@ test("la route calendrier Event part vers Planning, l'ancien reste sur demande",
   assert.equal(isCalendarHref("/app/event/view/calendar"), true);
   assert.equal(isCalendarHref("/desk/event/EV03627"), false);
   assert.equal(isCalendarHref("/desk/planning"), false);
-  assert.equal(
-    planningHref("/desk/v-and-t/event/view/calendar/default"),
-    "/desk/planning"
-  );
-  assert.equal(planningHref("/app/event"), "/app/planning");
+  assert.equal(planningHref("/desk/v-and-t/event/view/calendar/default"), PLANNING_CANONICAL_PATH);
+  assert.equal(planningHref("/app/event"), PLANNING_CANONICAL_PATH);
+  assert.equal(PLANNING_CANONICAL_PATH, "/desk/vt-internal/planning");
   [
     ["/desk/event/view/calendar", ""],
     ["/desk/event/view/calendar", "?foo=1"],
@@ -453,4 +458,244 @@ test("la route calendrier Event part vers Planning, l'ancien reste sur demande",
   assert.equal(consumeLegacyBypass(storage), true);
   assert.equal(storage.getItem(LEGACY_CALENDAR_KEY), null);
   assert.equal(readLegacyBypass(memoryStorage(), "?legacy=1"), true);
+});
+
+test("chaque entrée vers l'ancien calendrier ouvre Planning, la liste reste", () => {
+  const planning = [
+    { pathname: "/app/event/view/calendar" },
+    { pathname: "/app/event/view/calendar/default" },
+    { pathname: "/app/event/view/calendar/default", search: "?start=2026-12-02" },
+    { pathname: "/desk/event/view/calendar" },
+    { pathname: "/desk/vt-internal/event/view/calendar" },
+    { pathname: "/app/v-and-t/event/view/calendar/default" },
+    { href: "/app/event/view/calendar" },
+    { href: "/app/event", defaultView: "Calendar" },
+    { route: ["List", "Event", "Calendar"] },
+    { route: ["List", "Event", "Calendar", "default"] },
+    { route: ["Calendar", "Event"] },
+    { route: ["v-and-t", "event", "view", "calendar", "default"] },
+    { pathname: "/app/event", defaultView: "Calendar" },
+    { pathname: "/app/event/", defaultView: "calendar" },
+    { href: "/app/event", defaultView: "List" },
+    { href: "/app/event", defaultView: "" },
+    { pathname: "/app/event", defaultView: "List" },
+    { pathname: "/app/event", defaultView: "" },
+    { pathname: "/desk/event", defaultView: "List" },
+    { pathname: "/app/event", search: "?reset_filters=1", defaultView: "List" },
+    { route: ["List", "Event"], defaultView: "List" },
+    { route: ["List", "Event"], defaultView: "" },
+    // Frappe a déjà résolu /app/event vers la liste : c'est encore l'accueil.
+    { pathname: "/app/event", route: ["List", "Event", "List"], defaultView: "List" },
+    { pathname: "/app/event", search: "?view=calendar", defaultView: "List" },
+    { pathname: "/app/event", route: ["List", "Event", "Calendar"], defaultView: "" },
+    // get_route() encore sur Planning ne doit pas bloquer le retour calendrier.
+    { pathname: "/app/event/view/calendar", route: ["planning"], defaultView: "List" },
+  ];
+  planning.forEach((spec) => {
+    assert.equal(planDeskNavigation(spec), "planning", JSON.stringify(spec));
+  });
+
+  const stay = [
+    { pathname: "/app/event/view/list" },
+    { pathname: "/app/event/view/list", search: "?status=Open", defaultView: "Calendar" },
+    { pathname: "/desk/event/view/list", route: ["List", "Event", "Calendar"] },
+    { href: "/app/event/view/list", defaultView: "Calendar" },
+    { route: ["List", "Event", "List"], defaultView: "Calendar" },
+    { route: ["list", "Event", "list"], defaultView: "List" },
+    { pathname: "/app/event", search: "?view=list", defaultView: "Calendar" },
+    { pathname: "/app/event/view/list", route: ["Form", "Event", "EV03627"], defaultView: "List" },
+    { pathname: "/app/event/EV03627", defaultView: "Calendar" },
+    { route: ["Form", "Event", "EV03627"], defaultView: "Calendar" },
+    { pathname: "/app/planning", route: ["List", "Event", "Calendar"] },
+    { pathname: "/desk/vt-internal/planning" },
+    { route: ["planning"] },
+    { href: "/app/event/view/calendar", legacy: true },
+    { pathname: "/app/event", defaultView: "Calendar", legacy: true },
+  ];
+  stay.forEach((spec) => {
+    assert.equal(planDeskNavigation(spec), "stay", JSON.stringify(spec));
+  });
+});
+
+test("le routeur peint toujours la page, même quand l'adresse part vers Planning", () => {
+  const paint = (next) => (next.pathname.endsWith("/planning") ? "Planning" : "Liste");
+  const cases = [
+    ["/app/event", "Calendar", PLANNING_CANONICAL_PATH, "Planning"],
+    ["/app/event/view/calendar", "List", PLANNING_CANONICAL_PATH, "Planning"],
+    ["/app/event/view/calendar/default", "List", PLANNING_CANONICAL_PATH, "Planning"],
+    ["/desk/event/view/calendar", "List", PLANNING_CANONICAL_PATH, "Planning"],
+    ["/app/event/view/list", "Calendar", "/app/event/view/list", "Liste"],
+    ["/app/event", "List", PLANNING_CANONICAL_PATH, "Planning"],
+    ["/app/event", "", PLANNING_CANONICAL_PATH, "Planning"],
+  ];
+  cases.forEach(([pathname, defaultView, expectedPath, expectedPaint]) => {
+    let painted = "";
+    const result = applyRouterHook({ pathname, defaultView }, (next) => {
+      painted = paint(next);
+      return painted;
+    });
+    assert.equal(result.pathname, expectedPath, pathname);
+    assert.equal(painted, expectedPaint, pathname);
+    assert.notEqual(painted, "", pathname);
+    const again = applyRouterHook(
+      { pathname: result.pathname, defaultView },
+      (next) => paint(next)
+    );
+    assert.equal(again.pathname, expectedPath);
+  });
+
+  // L'ancien hook retournait avant le rendu : la page, déjà vidée, restait blanche.
+  let painted = "vide";
+  const abortingHook = (location, originalRoute) => {
+    if (planDeskNavigation(location) === "planning") return;
+    return originalRoute(location);
+  };
+  abortingHook({ pathname: "/app/event/view/calendar", defaultView: "List" }, () => {
+    painted = "Planning";
+  });
+  assert.equal(painted, "vide");
+
+  let desk = "Chantier";
+  dispatchDeskRoute(
+    { pathname: "/app/event", defaultView: "Calendar" },
+    (next) => {
+      desk = next.pathname;
+    }
+  );
+  assert.equal(desk, PLANNING_CANONICAL_PATH);
+});
+
+test("le fil d'Ariane Événement ouvre Planning, même si la dernière vue est la liste", () => {
+  // breadcrumbs.set_list_breadcrumb : <a href="/app/event">Événement</a>
+  // puis ListView.load_last_view fait set_route("list", "Event", last_view)
+  // seulement si la route n'a pas de vue. On intercepte l'accueil avant.
+  ["Calendar", "List", ""].forEach((last) => {
+    assert.equal(
+      planDeskNavigation({ href: "/app/event", defaultView: last }),
+      "planning",
+      last || "vide"
+    );
+    assert.equal(isEventHomeHref("/app/event"), true);
+    assert.equal(
+      planDeskNavigation({ route: ["List", "Event"], defaultView: last }),
+      "planning"
+    );
+    assert.equal(
+      dispatchDeskRoute(
+        {
+          pathname: "/app/event/EV-2026-0001",
+          route: ["Form", "Event", "EV-2026-0001"],
+          defaultView: last,
+        },
+        () => {}
+      ).pathname,
+      "/app/event/EV-2026-0001"
+    );
+  });
+  assert.equal(isEventHomeHref("/app/event/view/list"), false);
+  assert.equal(isEventHomeHref("/app/event/EV-2026-0001"), false);
+  assert.equal(
+    planDeskNavigation({
+      href: "/app/event/view/list",
+      defaultView: "List",
+      route: ["Form", "Event", "EV-2026-0001"],
+    }),
+    "stay"
+  );
+  let painted = "";
+  const fromBreadcrumb = applyRouterHook(
+    { pathname: "/app/event", defaultView: "List" },
+    (next) => {
+      painted = next.pathname.endsWith("/planning") ? "Planning" : "";
+      return painted;
+    }
+  );
+  assert.equal(fromBreadcrumb.pathname, PLANNING_CANONICAL_PATH);
+  assert.equal(painted, "Planning");
+  const again = applyRouterHook({ ...fromBreadcrumb, lock: true }, (next) => next.pathname);
+  assert.equal(again.pathname, PLANNING_CANONICAL_PATH);
+  assert.equal(again.replaced, undefined);
+});
+
+test("Dokos : /desk/planning ne reboucle pas, ?view=list reste la liste", () => {
+  function drive(start) {
+    let url = start.pathname;
+    let search = start.search || "";
+    let routeOptions = start.routeOptions || null;
+    let aliasHits = 0;
+    const trace = [];
+    for (let i = 0; i < 8; i++) {
+      trace.push(url + search);
+      if (url === "/desk/planning") {
+        aliasHits += 1;
+        if (aliasHits > 1) return { loop: true, trace, aliasHits, url };
+        url = PLANNING_CANONICAL_PATH;
+        search = "";
+        continue;
+      }
+      if (requestsExplicitList({ pathname: url, search, routeOptions })) {
+        if (url.startsWith("/app/")) {
+          url = "/desk" + url.slice(4);
+          continue;
+        }
+        break;
+      }
+      if (isPlanningLocation(url)) break;
+      if (planDeskNavigation({ pathname: url, search, routeOptions }) === "planning") {
+        url = PLANNING_CANONICAL_PATH;
+        search = "";
+        routeOptions = null;
+        continue;
+      }
+      if (url.startsWith("/app/")) {
+        url = "/desk" + url.slice(4);
+        continue;
+      }
+      if (url === "/desk/event") {
+        url = "/desk/v-and-t/event";
+        continue;
+      }
+      break;
+    }
+    return { loop: trace.length >= 8, trace, aliasHits, url, search };
+  }
+
+  const breadcrumb = drive({ pathname: "/desk/event" });
+  assert.equal(breadcrumb.loop, false);
+  assert.equal(breadcrumb.aliasHits, 0);
+  assert.equal(breadcrumb.url, PLANNING_CANONICAL_PATH);
+
+  const fromApp = drive({ pathname: "/app/event" });
+  assert.equal(fromApp.url, PLANNING_CANONICAL_PATH);
+  assert.equal(fromApp.aliasHits, 0);
+
+  const calendar = drive({ pathname: "/desk/v-and-t/event/view/calendar" });
+  assert.equal(calendar.url, PLANNING_CANONICAL_PATH);
+
+  const alias = drive({ pathname: "/desk/planning" });
+  assert.equal(alias.loop, false);
+  assert.equal(alias.aliasHits, 1);
+  assert.equal(alias.url, PLANNING_CANONICAL_PATH);
+
+  const canonical = drive({ pathname: PLANNING_CANONICAL_PATH });
+  assert.equal(canonical.trace.length, 1);
+  assert.equal(canonical.url, PLANNING_CANONICAL_PATH);
+
+  const queryList = drive({ pathname: "/app/event", search: "?view=list" });
+  assert.equal(queryList.url.includes("/planning"), false);
+  assert.equal(queryList.search, "?view=list");
+
+  const eatenQuery = drive({ pathname: "/desk/event", routeOptions: { view: "list" } });
+  assert.equal(eatenQuery.url.includes("/planning"), false);
+
+  const explicit = drive({ pathname: "/desk/event/view/list" });
+  assert.equal(explicit.url, "/desk/event/view/list");
+
+  assert.equal(isPlanningLocation("/desk/vt-internal/planning"), true);
+  assert.equal(isPlanningLocation("/desk/planning"), true);
+  assert.equal(isPlanningLocation("/app/planning"), true);
+  assert.equal(isPlanningLocation("/desk/v-and-t/event"), false);
+  assert.equal(planDeskNavigation({ pathname: "/desk/planning", search: "?view=list" }), "stay");
+  assert.equal(planDeskNavigation({ pathname: "/app/event", search: "?view=list" }), "stay");
+  assert.equal(requestsExplicitList({ pathname: "/desk/event", routeOptions: { view: "list" } }), true);
 });
