@@ -47,8 +47,11 @@ export function deskPrefix(pathname) {
 	return "desk";
 }
 
-export function planningHref(pathname) {
-	return `/${deskPrefix(pathname)}/planning`;
+/** Page Planning du module VT internal. Pas /desk/planning : Dokos réécrit cet alias et reboucle. */
+export const PLANNING_CANONICAL_PATH = "/desk/vt-internal/planning";
+
+export function planningHref(_pathname) {
+	return PLANNING_CANONICAL_PATH;
 }
 
 export function calendarRedirectTarget(route, { legacy = false } = {}) {
@@ -132,18 +135,43 @@ export function eventViewKind({ route, pathname = "", search = "" } = {}) {
 	return kindFromEventTail(eventTail(parts)) || "other";
 }
 
+/** Dernier segment « planning », sous /app, /desk ou /desk/<module>. Pas planning-chantiers. */
+export function isPlanningLocation(pathname, route) {
+	const pathParts = routeSegments(pathname).map((part) => part.toLowerCase());
+	if (pathParts.length) {
+		return pathParts[pathParts.length - 1] === "planning" && !pathParts.includes("event");
+	}
+	const parts = routeSegments(route).map((part) => part.toLowerCase());
+	if (!parts.length || parts[parts.length - 1] !== "planning") return false;
+	if (parts.includes("event") || parts[0] === "form" || parts[0] === "list") return false;
+	return true;
+}
+
+/** Liste demandée dans l'adresse ou dans frappe.route_options (Dokos avale la query). */
+export function requestsExplicitList({ pathname = "", search = "", route, routeOptions } = {}) {
+	if (queryView(search).toLowerCase() === "list") return true;
+	if (routeOptions && String(routeOptions.view || "").toLowerCase() === "list") return true;
+	const pathKind = eventViewKind({ pathname, search: "" });
+	if (pathKind === "list") return true;
+	// /app/event nu + route List résolue par Frappe : c'est le fil d'Ariane, pas un choix de liste.
+	if (pathKind === "bare" || pathKind === "calendar") return false;
+	if (routeSegments(pathname).length) return false;
+	return eventViewKind({ route }) === "list";
+}
+
 /**
  * "planning" si on doit ouvrir la page Planning, "stay" sinon.
- * L'accueil Event (/app/event, fil d'Ariane « Événement », List/Event sans vue)
- * part toujours vers Planning : Frappe ouvrirait sinon la dernière vue, liste
- * comprise. La liste explicite (/event/view/list, List/Event/List, ?view=list)
- * n'est jamais redirigée.
+ * L'accueil Event (/desk/event, fil d'Ariane) part vers Planning.
+ * ?view=list, /event/view/list et List/Event/List ne sont jamais redirigés.
+ * Une URL qui est déjà Planning (/desk/planning, /desk/vt-internal/planning, /app/planning)
+ * non plus : sinon set_route("planning") reboucle.
  */
 export function planDeskNavigation({
 	route,
 	pathname = "",
 	search = "",
 	href,
+	routeOptions,
 	legacy = false,
 } = {}) {
 	if (legacy) return "stay";
@@ -154,6 +182,10 @@ export function planDeskNavigation({
 		path = split.pathname;
 		query = split.search;
 	}
+	if (requestsExplicitList({ pathname: path, search: query, route: href ? null : route, routeOptions })) {
+		return "stay";
+	}
+	if (isPlanningLocation(path, href ? null : route)) return "stay";
 	// L'adresse demandée gagne sur une route Frappe encore en mémoire :
 	// au milieu d'un set_route, get_route() montre encore la page précédente.
 	const hasPath = routeSegments(path).length > 0;
@@ -194,13 +226,18 @@ export function applyRouterHook(location, originalRoute) {
 	const next = {
 		pathname: location.pathname || "",
 		search: location.search || "",
+		route: location.route,
+		routeOptions: location.routeOptions,
 		defaultView: location.defaultView || "",
 		legacy: Boolean(location.legacy),
+		lock: Boolean(location.lock),
 	};
-	const decision = planDeskNavigation(next);
+	const decision = next.lock ? "stay" : planDeskNavigation(next);
 	if (decision === "planning") {
-		next.pathname = planningHref(next.pathname || "/app");
+		next.pathname = PLANNING_CANONICAL_PATH;
 		next.search = "";
+		next.routeOptions = null;
+		next.lock = true;
 		next.replaced = true;
 	}
 	const rendered = typeof originalRoute === "function" ? originalRoute(next) : undefined;
@@ -217,9 +254,9 @@ export function dispatchDeskRoute(ctx, render) {
 		defaultView: ctx.defaultView || "",
 	};
 	if (decision === "planning") {
-		next.pathname = planningHref(next.pathname || "/app");
+		next.pathname = PLANNING_CANONICAL_PATH;
 		next.search = "";
-		next.route = ["planning"];
+		next.route = ["vt-internal", "planning"];
 	}
 	if (typeof render === "function") render(next);
 	return next;
