@@ -5,16 +5,17 @@
 import {
 	armLegacyCalendar,
 	consumeLegacyBypass,
+	eventListHref,
 	isCalendarHref,
 	isEventHomeHref,
+	isEventListPath,
 	isPlanningLocation,
 	planDeskNavigation,
 	PLANNING_CANONICAL_PATH,
 	readLegacyBypass,
-	requestsExplicitList,
 } from "./planning/redirect.js";
 
-const state = { allowLegacy: false, lock: false };
+const state = { allowLegacy: false, lock: false, listIntent: false };
 
 function storage() {
 	try {
@@ -62,12 +63,23 @@ function decisionFor(spec) {
 		routeOptions: spec.routeOptions !== undefined ? spec.routeOptions : routeOptions(),
 		legacy: false,
 	};
-	if (state.lock || isPlanningLocation(input.pathname || here.pathname, input.route)) return "stay";
-	if (requestsExplicitList(input)) return "stay";
+	if (state.lock || isEventListPath(input.pathname || "")) return "stay";
 	const decided = planDeskNavigation(input);
+	if (decided === "list") return "list";
+	if (isPlanningLocation(input.pathname || here.pathname, input.route)) return "stay";
 	if (decided !== "planning") return decided;
 	const legacy = spec.legacy != null ? spec.legacy : legacyActive(search);
 	return legacy ? "stay" : "planning";
+}
+
+function clearListOption() {
+	try {
+		if (frappe.route_options && String(frappe.route_options.view || "").toLowerCase() === "list") {
+			delete frappe.route_options.view;
+		}
+	} catch (_e) {
+		/* route_options indisponible */
+	}
 }
 
 function isPlanningShortcut(args) {
@@ -91,9 +103,45 @@ function goCanonical() {
 	if (frappe.router && typeof frappe.router.route === "function") frappe.router.route();
 }
 
+/** Une fois vers /…/event/view/list. Dokos ajoute le shell ; on ne recommence pas. */
+function goList(pathname) {
+	if (state.lock) return;
+	state.lock = true;
+	state.listIntent = true;
+	clearListOption();
+	try {
+		history.replaceState(history.state, "", eventListHref(pathname || locationOf().pathname));
+	} catch (_e) {
+		/* history bloquée */
+	}
+	if (frappe.router && typeof frappe.router.route === "function") frappe.router.route();
+}
+
+function mentionsEvent(args) {
+	const href = args.length === 1 && typeof args[0] === "string" ? args[0] : "";
+	if (href && /\/event(\/|$|\?|#)/i.test(href)) return true;
+	const route = href ? null : args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+	return routeSegmentsOf(route).some((part) => part.toLowerCase() === "event");
+}
+
+function routeSegmentsOf(route) {
+	if (!route) return [];
+	const parts = Array.isArray(route) ? route : [route];
+	return parts.map((part) => String(part == null ? "" : part));
+}
+
+function isCalendarOrBareEvent(args) {
+	const href = args.length === 1 && typeof args[0] === "string" ? args[0] : "";
+	const route = href ? null : args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+	if (href && (isCalendarHref(href) || isEventHomeHref(href))) return true;
+	const decided = planDeskNavigation(href ? { href, routeOptions: null } : { route, routeOptions: null });
+	return decided === "planning";
+}
+
 function releaseLock(result) {
 	const release = () => {
 		state.lock = false;
+		state.listIntent = false;
 	};
 	if (result && typeof result.then === "function") result.then(release, release);
 	else release();
@@ -121,8 +169,13 @@ function boot() {
 			const current = frappe.get_route ? frappe.get_route() : [];
 			// set_route("planning") est l'alias /desk/planning. Dokos le réécrit
 			// vers le module et, si on le rappelle, la navigation reboucle.
+			if (state.listIntent && (isCalendarOrBareEvent(args) || mentionsEvent(args))) {
+				return Promise.resolve();
+			}
 			if (isPlanningShortcut(args)) {
-				if (state.lock || isPlanningLocation(here.pathname, current)) return Promise.resolve();
+				if (state.lock || state.listIntent || isPlanningLocation(here.pathname, current)) {
+					return Promise.resolve();
+				}
 				goCanonical();
 				return Promise.resolve();
 			}
@@ -131,9 +184,12 @@ function boot() {
 			}
 			const href = args.length === 1 && typeof args[0] === "string" ? args[0] : "";
 			const route = href ? null : args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-			if (decisionFor(href ? { href } : { route }) !== "planning") {
-				return original.apply(this, args);
+			const decision = decisionFor(href ? { href } : { route });
+			if (decision === "list") {
+				goList(href || here.pathname);
+				return Promise.resolve();
 			}
+			if (decision !== "planning") return original.apply(this, args);
 			goCanonical();
 			return Promise.resolve();
 		};
@@ -146,12 +202,21 @@ function boot() {
 		frappe.router.route = function () {
 			const here = locationOf();
 			if (isPlanningLocation(here.pathname)) state.allowLegacy = false;
-			if (!state.lock && decisionFor({ pathname: here.pathname, search: here.search }) === "planning") {
-				state.lock = true;
-				try {
-					history.replaceState(history.state, "", PLANNING_CANONICAL_PATH);
-				} catch (_e) {
-					/* history bloquée */
+			if (!state.lock) {
+				const decision = decisionFor({ pathname: here.pathname, search: here.search });
+				if (decision === "list" || decision === "planning") {
+					state.lock = true;
+					state.listIntent = decision === "list";
+					if (decision === "list") clearListOption();
+					try {
+						history.replaceState(
+							history.state,
+							"",
+							decision === "list" ? eventListHref(here.pathname) : PLANNING_CANONICAL_PATH
+						);
+					} catch (_e) {
+						/* history bloquée */
+					}
 				}
 			}
 			const result = originalRoute.apply(this, arguments);
@@ -169,10 +234,12 @@ function boot() {
 			if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button) return;
 			const href = anchor.getAttribute("href") || "";
 			if (!href || href.charAt(0) === "#") return;
-			if (decisionFor({ href, routeOptions: null }) !== "planning") return;
+			const decision = decisionFor({ href, routeOptions: null });
+			if (decision !== "planning" && decision !== "list") return;
 			ev.preventDefault();
 			ev.stopPropagation();
-			goCanonical();
+			if (decision === "list") goList(href);
+			else goCanonical();
 		},
 		true
 	);
@@ -210,7 +277,9 @@ function boot() {
 	};
 
 	const here = locationOf();
-	if (decisionFor({ pathname: here.pathname, search: here.search }) === "planning") goCanonical();
+	const bootDecision = decisionFor({ pathname: here.pathname, search: here.search });
+	if (bootDecision === "list") goList(here.pathname);
+	else if (bootDecision === "planning") goCanonical();
 }
 
 if (frappe.after_ajax) frappe.after_ajax(boot);

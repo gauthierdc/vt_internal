@@ -147,6 +147,23 @@ export function isPlanningLocation(pathname, route) {
 	return true;
 }
 
+export function isEventListPath(pathname) {
+	return eventViewKind({ pathname }) === "list";
+}
+
+/**
+ * /desk/v-and-t/event/view/list en gardant le shell déjà présent.
+ * /app/event devient /desk/event/view/list : Dokos ajoute le shell sans second set_route.
+ */
+export function eventListHref(pathname) {
+	let parts = routeSegments(pathname);
+	if (!parts.length) parts = ["desk", "event"];
+	if (parts[0].toLowerCase() === "app") parts = ["desk", ...parts.slice(1)];
+	const eventAt = parts.map((part) => part.toLowerCase()).lastIndexOf("event");
+	const head = eventAt === -1 ? ["desk", "event"] : parts.slice(0, eventAt + 1);
+	return `/${head.join("/")}/view/list`;
+}
+
 /** Liste demandée dans l'adresse ou dans frappe.route_options (Dokos avale la query). */
 export function requestsExplicitList({ pathname = "", search = "", route, routeOptions } = {}) {
 	if (queryView(search).toLowerCase() === "list") return true;
@@ -162,7 +179,8 @@ export function requestsExplicitList({ pathname = "", search = "", route, routeO
 /**
  * "planning" si on doit ouvrir la page Planning, "stay" sinon.
  * L'accueil Event (/desk/event, fil d'Ariane) part vers Planning.
- * ?view=list, /event/view/list et List/Event/List ne sont jamais redirigés.
+ * ?view=list et List/Event/List ouvrent la liste (une fois). /event/view/list n'est jamais redirigé.
+ * Un calendrier atteint sans demande de liste (repli dernière vue) part vers Planning.
  * Une URL qui est déjà Planning (/desk/planning, /desk/vt-internal/planning, /app/planning)
  * non plus : sinon set_route("planning") reboucle.
  */
@@ -182,8 +200,9 @@ export function planDeskNavigation({
 		path = split.pathname;
 		query = split.search;
 	}
+	if (isEventListPath(path)) return "stay";
 	if (requestsExplicitList({ pathname: path, search: query, route: href ? null : route, routeOptions })) {
-		return "stay";
+		return "list";
 	}
 	if (isPlanningLocation(path, href ? null : route)) return "stay";
 	// L'adresse demandée gagne sur une route Frappe encore en mémoire :
@@ -233,12 +252,13 @@ export function applyRouterHook(location, originalRoute) {
 		lock: Boolean(location.lock),
 	};
 	const decision = next.lock ? "stay" : planDeskNavigation(next);
-	if (decision === "planning") {
-		next.pathname = PLANNING_CANONICAL_PATH;
+	if (decision === "planning" || decision === "list") {
+		next.pathname = decision === "list" ? eventListHref(next.pathname) : PLANNING_CANONICAL_PATH;
 		next.search = "";
 		next.routeOptions = null;
 		next.lock = true;
 		next.replaced = true;
+		next.destination = decision;
 	}
 	const rendered = typeof originalRoute === "function" ? originalRoute(next) : undefined;
 	return { ...next, rendered };
@@ -253,10 +273,10 @@ export function dispatchDeskRoute(ctx, render) {
 		route: ctx.route || [],
 		defaultView: ctx.defaultView || "",
 	};
-	if (decision === "planning") {
-		next.pathname = PLANNING_CANONICAL_PATH;
+	if (decision === "planning" || decision === "list") {
+		next.pathname = decision === "list" ? eventListHref(next.pathname) : PLANNING_CANONICAL_PATH;
 		next.search = "";
-		next.route = ["vt-internal", "planning"];
+		next.route = decision === "list" ? ["List", "Event", "List"] : ["vt-internal", "planning"];
 	}
 	if (typeof render === "function") render(next);
 	return next;
@@ -271,6 +291,7 @@ export function shouldRedirectCalendarLocation(pathname, search = "", { legacy =
 	if (legacy) return null;
 	const path = String(pathname || "");
 	const query = String(search || "");
+	if (queryView(query).toLowerCase() === "list") return null;
 	const href = query ? (query.charAt(0) === "?" ? `${path}${query}` : `${path}?${query}`) : path;
 	if (isCalendarHref(href) || isCalendarHref(path)) return "planning";
 	return null;
