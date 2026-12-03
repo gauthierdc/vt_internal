@@ -1,12 +1,12 @@
-// Envoie la vue calendrier Event vers la page Planning.
-// Navigation directe, lien in-app (/app/event quand la vue par défaut est
-// le calendrier), set_route, bouton retour. Le routeur d'origine est
-// toujours appelé : un return anticipé vidait la page et la laissait blanche.
+// Envoie l'accueil Event (fil d'Ariane « Événement », /app/event) et l'ancienne
+// vue calendrier vers Planning. La liste explicite reste. Le routeur d'origine
+// est toujours appelé : un return anticipé vidait la page et la laissait blanche.
 
 import {
 	armLegacyCalendar,
 	consumeLegacyBypass,
 	isCalendarHref,
+	isEventHomeHref,
 	planDeskNavigation,
 	planningHref,
 	readLegacyBypass,
@@ -89,9 +89,10 @@ function rewriteCalendarAnchors(root) {
 	root.querySelectorAll("a[href]").forEach((anchor) => {
 		if (!anchor || (anchor.dataset && anchor.dataset.vtLegacyCalendar)) return;
 		const current = anchor.getAttribute("href") || "";
-		// /app/event nu n'est pas réécrit : la liste doit rester accessible
-		// quand la vue par défaut n'est pas le calendrier.
-		if (!isCalendarHref(current) || current === href) return;
+		// /app/event (fil d'Ariane) et le calendrier pointent vers Planning.
+		// /app/event/view/list n'est pas réécrit.
+		if (current === href) return;
+		if (!isCalendarHref(current) && !isEventHomeHref(current)) return;
 		anchor.setAttribute("href", href);
 	});
 }

@@ -56,10 +56,6 @@ export function calendarRedirectTarget(route, { legacy = false } = {}) {
 	return "planning";
 }
 
-export function isCalendarViewName(view) {
-	return String(view || "").trim().toLowerCase() === "calendar";
-}
-
 export function isPlanningPath(pathname) {
 	const parts = routeSegments(pathname).map((part) => part.toLowerCase());
 	const last = parts[parts.length - 1] || "";
@@ -138,15 +134,16 @@ export function eventViewKind({ route, pathname = "", search = "" } = {}) {
 
 /**
  * "planning" si on doit ouvrir la page Planning, "stay" sinon.
- * /app/event nu ne part vers Planning que si la vue que Frappe ouvrirait
- * est le calendrier. La liste explicite n'est jamais redirigée.
+ * L'accueil Event (/app/event, fil d'Ariane « Événement », List/Event sans vue)
+ * part toujours vers Planning : Frappe ouvrirait sinon la dernière vue, liste
+ * comprise. La liste explicite (/event/view/list, List/Event/List, ?view=list)
+ * n'est jamais redirigée.
  */
 export function planDeskNavigation({
 	route,
 	pathname = "",
 	search = "",
 	href,
-	defaultView = "",
 	legacy = false,
 } = {}) {
 	if (legacy) return "stay";
@@ -164,24 +161,27 @@ export function planDeskNavigation({
 		if (isPlanningPath(path)) return "stay";
 		const pathKind = eventViewKind({ pathname: path, search: query });
 		// Une adresse explicite (liste ou calendrier) gagne sur la route en mémoire.
-		if (pathKind === "list" || pathKind === "calendar") return decisionFromKind(pathKind, defaultView);
-		// /app/event nu : si Frappe a déjà résolu la vue (après rendu), on la suit.
-		if (pathKind === "bare") {
-			const resolved = eventViewKind({ route });
-			if (resolved === "list" || resolved === "calendar") return decisionFromKind(resolved, defaultView);
-			return decisionFromKind("bare", defaultView);
+		if (pathKind === "list" || pathKind === "calendar" || pathKind === "bare") {
+			return decisionFromKind(pathKind);
 		}
 		return "stay";
 	}
 	if (isPlanningRoute(route)) return "stay";
-	return decisionFromKind(eventViewKind({ route, search: query }), defaultView);
+	return decisionFromKind(eventViewKind({ route, search: query }));
 }
 
-function decisionFromKind(kind, defaultView) {
+function decisionFromKind(kind) {
 	if (kind === "list") return "stay";
-	if (kind === "calendar") return "planning";
-	if (kind === "bare") return isCalendarViewName(defaultView) ? "planning" : "stay";
+	// Accueil Event : le fil d'Ariane du formulaire pointe sur /app/event,
+	// puis Frappe applique la dernière vue. Planning remplace cet accueil.
+	if (kind === "calendar" || kind === "bare") return "planning";
 	return "stay";
+}
+
+/** Lien d'accueil Event (/app/event), pas une vue liste ou calendrier explicite. */
+export function isEventHomeHref(href) {
+	const split = splitHref(href);
+	return eventViewKind({ pathname: split.pathname, search: split.search }) === "bare";
 }
 
 /**

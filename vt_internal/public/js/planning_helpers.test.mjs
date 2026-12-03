@@ -8,6 +8,7 @@ import {
   dispatchDeskRoute,
   isCalendarHref,
   isEventCalendarDeskRoute,
+  isEventHomeHref,
   isPlanningRoute,
   LEGACY_CALENDAR_KEY,
   planDeskNavigation,
@@ -474,10 +475,17 @@ test("chaque entrée vers l'ancien calendrier ouvre Planning, la liste reste", (
     { route: ["v-and-t", "event", "view", "calendar", "default"] },
     { pathname: "/app/event", defaultView: "Calendar" },
     { pathname: "/app/event/", defaultView: "calendar" },
-    { href: "/app/event", defaultView: "Calendar" },
-    { route: ["List", "Event"], defaultView: "Calendar" },
+    { href: "/app/event", defaultView: "List" },
+    { href: "/app/event", defaultView: "" },
+    { pathname: "/app/event", defaultView: "List" },
+    { pathname: "/app/event", defaultView: "" },
+    { pathname: "/desk/event", defaultView: "List" },
+    { pathname: "/app/event", search: "?reset_filters=1", defaultView: "List" },
+    { route: ["List", "Event"], defaultView: "List" },
+    { route: ["List", "Event"], defaultView: "" },
+    // Frappe a déjà résolu /app/event vers la liste : c'est encore l'accueil.
+    { pathname: "/app/event", route: ["List", "Event", "List"], defaultView: "List" },
     { pathname: "/app/event", search: "?view=calendar", defaultView: "List" },
-    // Route résolue après coup, vue par défaut encore inconnue.
     { pathname: "/app/event", route: ["List", "Event", "Calendar"], defaultView: "" },
     // get_route() encore sur Planning ne doit pas bloquer le retour calendrier.
     { pathname: "/app/event/view/calendar", route: ["planning"], defaultView: "List" },
@@ -492,13 +500,9 @@ test("chaque entrée vers l'ancien calendrier ouvre Planning, la liste reste", (
     { pathname: "/desk/event/view/list", route: ["List", "Event", "Calendar"] },
     { href: "/app/event/view/list", defaultView: "Calendar" },
     { route: ["List", "Event", "List"], defaultView: "Calendar" },
-    { pathname: "/app/event", defaultView: "List" },
-    { pathname: "/app/event", defaultView: "" },
-    { pathname: "/app/event", search: "?name=foo", defaultView: "List" },
+    { route: ["list", "Event", "list"], defaultView: "List" },
     { pathname: "/app/event", search: "?view=list", defaultView: "Calendar" },
-    { pathname: "/app/event", route: ["List", "Event", "List"], defaultView: "Calendar" },
-    { route: ["List", "Event"], defaultView: "List" },
-    { route: ["List", "Event"], defaultView: "" },
+    { pathname: "/app/event/view/list", route: ["Form", "Event", "EV03627"], defaultView: "List" },
     { pathname: "/app/event/EV03627", defaultView: "Calendar" },
     { route: ["Form", "Event", "EV03627"], defaultView: "Calendar" },
     { pathname: "/app/planning", route: ["List", "Event", "Calendar"] },
@@ -520,8 +524,8 @@ test("le routeur peint toujours la page, même quand l'adresse part vers Plannin
     ["/app/event/view/calendar/default", "List", "/app/planning", "Planning"],
     ["/desk/event/view/calendar", "List", "/desk/planning", "Planning"],
     ["/app/event/view/list", "Calendar", "/app/event/view/list", "Liste"],
-    ["/app/event", "List", "/app/event", "Liste"],
-    ["/app/event", "", "/app/event", "Liste"],
+    ["/app/event", "List", "/app/planning", "Planning"],
+    ["/app/event", "", "/app/planning", "Planning"],
   ];
   cases.forEach(([pathname, defaultView, expectedPath, expectedPaint]) => {
     let painted = "";
@@ -558,4 +562,53 @@ test("le routeur peint toujours la page, même quand l'adresse part vers Plannin
     }
   );
   assert.equal(desk, "/app/planning");
+});
+
+test("le fil d'Ariane Événement ouvre Planning, même si la dernière vue est la liste", () => {
+  // breadcrumbs.set_list_breadcrumb : <a href="/app/event">Événement</a>
+  // puis ListView.load_last_view fait set_route("list", "Event", last_view)
+  // seulement si la route n'a pas de vue. On intercepte l'accueil avant.
+  ["Calendar", "List", ""].forEach((last) => {
+    assert.equal(
+      planDeskNavigation({ href: "/app/event", defaultView: last }),
+      "planning",
+      last || "vide"
+    );
+    assert.equal(isEventHomeHref("/app/event"), true);
+    assert.equal(
+      planDeskNavigation({ route: ["List", "Event"], defaultView: last }),
+      "planning"
+    );
+    assert.equal(
+      dispatchDeskRoute(
+        {
+          pathname: "/app/event/EV-2026-0001",
+          route: ["Form", "Event", "EV-2026-0001"],
+          defaultView: last,
+        },
+        () => {}
+      ).pathname,
+      "/app/event/EV-2026-0001"
+    );
+  });
+  assert.equal(isEventHomeHref("/app/event/view/list"), false);
+  assert.equal(isEventHomeHref("/app/event/EV-2026-0001"), false);
+  assert.equal(
+    planDeskNavigation({
+      href: "/app/event/view/list",
+      defaultView: "List",
+      route: ["Form", "Event", "EV-2026-0001"],
+    }),
+    "stay"
+  );
+  let painted = "";
+  const fromBreadcrumb = applyRouterHook(
+    { pathname: "/app/event", defaultView: "List" },
+    (next) => {
+      painted = next.pathname.endsWith("/planning") ? "Planning" : "";
+      return painted;
+    }
+  );
+  assert.equal(fromBreadcrumb.pathname, "/app/planning");
+  assert.equal(painted, "Planning");
 });
