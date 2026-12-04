@@ -8,9 +8,12 @@ app_license = "mit"
 
 fixtures = [
 	{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]},
-	# Origine client. Ne pas élargir le filtre : un export reprendrait
+	# Liste fermée. Ne pas élargir le filtre : un export reprendrait
 	# tous les Custom Fields du site.
-	{"dt": "Custom Field", "filters": [["name", "in", ["Customer-custom_origine"]]]},
+	{"dt": "Custom Field", "filters": [["name", "in", [
+		"Customer-custom_origine",
+		"Sales Invoice-custom_responsable_du_devis",
+	]]]},
 	# Libellé et visibilité de Quotation.utm_source uniquement.
 	# Pas de field_order ici : il dépend des champs custom du site et est
 	# réécrit par after_migrate (vt_internal.vt_internal.origine).
@@ -315,6 +318,7 @@ doc_events = {
 	"Sales Invoice": {
 		"before_validate": "vt_internal.vt_internal.events.sales_invoice.before_validate",
 		"before_insert": "vt_internal.vt_internal.events.sales_invoice.before_insert",
+		# validate renseigne custom_responsable_du_devis s'il est vide.
 		"validate": "vt_internal.vt_internal.events.sales_invoice.validate",
 		"on_submit": "vt_internal.vt_internal.events.sales_invoice.on_submit",
 		"before_update_after_submit": "vt_internal.vt_internal.events.sales_invoice.before_update_after_submit",
@@ -437,6 +441,11 @@ override_whitelisted_methods = {
 	"update_bmv_prices": "vt_internal.vt_internal.api.admin.update_bmv_prices",
 	"update_fiche_de_travail_status": "vt_internal.vt_internal.api.timesheet.update_fiche_de_travail_status",
 	"update_manufacturing_status": "vt_internal.vt_internal.api.fabrication.update_manufacturing_status",
+	# Facture finale / de solde : le mapper ne recopie plus le responsable.
+	"erpnext.selling.doctype.sales_order.mapper.make_sales_invoice": "vt_internal.vt_internal.responsable_devis.make_sales_invoice_depuis_commande",
+	"erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice": "vt_internal.vt_internal.responsable_devis.make_sales_invoice_depuis_commande",
+	"erpnext.stock.doctype.delivery_note.mapper.make_sales_invoice": "vt_internal.vt_internal.responsable_devis.make_sales_invoice_depuis_bon_de_livraison",
+	"erpnext.stock.doctype.delivery_note.delivery_note.make_sales_invoice": "vt_internal.vt_internal.responsable_devis.make_sales_invoice_depuis_bon_de_livraison",
 }
 #
 # each overriding function accepts a `data` argument;

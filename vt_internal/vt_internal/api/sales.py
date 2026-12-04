@@ -8,6 +8,8 @@ Source de vérité : ces fichiers (versionnés). Les records DB ont été suppri
 import frappe
 from frappe import _
 
+from vt_internal.vt_internal.responsable_devis import appliquer_responsable_depuis_commande
+
 @frappe.whitelist()
 def generate_consolidate_sales_invoice():
     # Converti depuis le Server Script API « generate_consolidate_sales_invoice » (/api/method/generate_consolidate_sales_invoice).
@@ -100,6 +102,9 @@ def payment_link_from_sales_order():
     advance_per = frappe.db.get_value("Item", advance_item_code, "down_payment_percentage")/100
 
     sales_invoice = frappe.call("erpnext.selling.doctype.sales_order.sales_order.make_sales_invoice", source_name=sales_order.name)
+    # frappe.call n'applique pas override_whitelisted_methods. On pose le
+    # responsable ici si le mapper de la commande l'a laissé vide.
+    appliquer_responsable_depuis_commande(sales_invoice, sales_order.name)
 
     # Create the Sales Invoice document
     sales_invoice.is_down_payment_invoice = 1  # Mark the invoice as an advance payment
