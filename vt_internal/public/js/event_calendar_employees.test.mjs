@@ -25,6 +25,7 @@ import {
 	beginCalendarEmployeeFetch,
 	finishCalendarEmployeeFetch,
 	dismissEventPopovers,
+	dismissCalendarHoverCards,
 	stackTimeGridHarnesses,
 } from "./event_calendar_employees.js";
 
@@ -380,6 +381,40 @@ test("stackTimeGridHarnesses empile les blocs du même créneau en pleine largeu
 	});
 	assert.equal(other.style.left, "0%");
 	assert.equal(stackTimeGridHarnesses([harness(0, 0)]), 0);
+});
+
+test("dismissCalendarHoverCards ferme la carte Dokos et retire le panneau", () => {
+	const closed = [];
+	const trigger = { className: "fc-event" };
+	const panel = {
+		className: "es-popover es-hover-card",
+		removed: false,
+		remove() {
+			this.removed = true;
+		},
+	};
+	const root = {
+		querySelectorAll(sel) {
+			if (sel === ".fc-event") return [trigger];
+			if (sel === ".es-hover-card, .calendar-hover-card") return [panel];
+			return [];
+		},
+	};
+	const jquery = (el) => ({
+		data(key) {
+			assert.equal(el, trigger);
+			assert.equal(key, "es-hover-card");
+			return {
+				close() {
+					closed.push(el);
+				},
+			};
+		},
+	});
+	assert.equal(dismissCalendarHoverCards(root, jquery), 2);
+	assert.deepEqual(closed, [trigger]);
+	assert.equal(panel.removed, true);
+	assert.equal(dismissCalendarHoverCards(null), 0);
 });
 
 test("dismissEventPopovers removes the popover and a leftover evp-section", () => {

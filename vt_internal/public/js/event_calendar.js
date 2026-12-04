@@ -1018,11 +1018,13 @@ frappe.provide("frappe.vt");
 				const layout = calendarLayoutOptions(window.innerWidth);
 				this.cal_options.height = layout.height;
 				this.cal_options.expandRows = layout.expandRows;
-				// Dokos branche le popover dans eventDidMount via this.addEventPopup.
-				// On le neutralise avant le rendu : aucun listener de clic natif,
-				// donc pas de course avec le drawer (desktop, tap, focusin).
+				// Dokos branche le popover et la carte au survol dans eventDidMount
+				// (addEventPopup, add_hover_card). On les neutralise avant le
+				// rendu : pas de listener de clic ni de focus, donc pas de
+				// carte blanche par-dessus le drawer (bureau et iPhone).
 				this.addEventPopup = function vtDisabledEventPopover() {};
 				this.removeEventPopup = function vtDisabledEventPopover() {};
+				this.add_hover_card = function vtDisabledEventHoverCard() {};
 				const prevMount = this.cal_options.eventDidMount;
 				this.cal_options.eventDidMount = (info) => {
 					if (typeof prevMount === "function") prevMount.call(this, info);
