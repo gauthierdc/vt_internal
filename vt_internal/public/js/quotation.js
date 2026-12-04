@@ -182,6 +182,23 @@ function addReopenButton(frm) {
     });
 }
 
+const SUIVI_DESCRIPTION_OPTIONAL_STATUSES = [
+    'Relance automatique',
+    'Absent - À rappeler',
+    'Variante',
+    'En attente réponse fournisseur',
+    'Commande à venir',
+];
+
+function suiviDescriptionRequired(status) {
+    return !SUIVI_DESCRIPTION_OPTIONAL_STATUSES.includes(status);
+}
+
+function syncSuiviDescriptionRequired(dialog) {
+    const required = suiviDescriptionRequired(dialog.get_value('status'));
+    dialog.set_df_property('description', 'reqd', required ? 1 : 0);
+}
+
 function addStatusDialogButton(frm) {
     if (frm.doc.status === 'Lost') return;
 
@@ -209,7 +226,7 @@ function addStatusDialogButton(frm) {
                 // le dialogue reste ouvert et aucune ligne n'est ajoutée.
                 if (!values) return;
                 const description = String(values.description || '').trim();
-                if (!description) {
+                if (suiviDescriptionRequired(values.status) && !description) {
                     frappe.msgprint('La description est obligatoire.');
                     return;
                 }
@@ -233,7 +250,9 @@ function addStatusDialogButton(frm) {
             let status = d.get_value('status');
             if (status === 'Relance manuelle') d.set_value('followup_date', next_week);
             d.set_df_property('variant_number', 'hidden', status !== 'Variante');
+            syncSuiviDescriptionRequired(d);
         };
+        syncSuiviDescriptionRequired(d);
         d.show();
     });
 }

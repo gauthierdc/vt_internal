@@ -23,9 +23,11 @@ global.frappe = {
 			constructor(opts) {
 				this.opts = opts;
 				this.hidden = false;
+				this.values = {};
 				this.fields_dict = {};
 				for (const field of opts.fields || []) {
 					this.fields_dict[field.fieldname] = { df: { ...field } };
+					if (field.default !== undefined) this.values[field.fieldname] = field.default;
 				}
 				dialogs.push(this);
 			}
@@ -35,8 +37,12 @@ global.frappe = {
 			hide() {
 				this.hidden = true;
 			}
-			get_value() {}
-			set_value() {}
+			get_value(fieldname) {
+				return this.values[fieldname];
+			}
+			set_value(fieldname, value) {
+				this.values[fieldname] = value;
+			}
 			set_df_property(fieldname, prop, value) {
 				this.fields_dict[fieldname].df[prop] = value;
 			}
@@ -183,4 +189,60 @@ test("un devis soumis est mis à jour sans fermer le dialogue si la description 
 		{ statut: "Relance manuelle", description: "Relance faite" },
 	]);
 	assert.deepEqual(state.saves, ["Update"]);
+});
+
+const OPTIONAL_STATUSES = [
+	"Relance automatique",
+	"Absent - À rappeler",
+	"Variante",
+	"En attente réponse fournisseur",
+	"Commande à venir",
+];
+
+function chooseStatus(dialog, status) {
+	dialog.set_value("status", status);
+	dialog.fields_dict.status.df.onchange();
+}
+
+test("la description reste obligatoire pour Relance manuelle et En cours", () => {
+	for (const status of ["Relance manuelle", "En cours"]) {
+		const { dialog, state } = openSuivi();
+		chooseStatus(dialog, status);
+
+		assert.equal(dialog.fields_dict.description.df.reqd, 1);
+
+		dialog.opts.primary_action({ status, description: "   " });
+
+		assert.equal(dialog.hidden, false);
+		assert.deepEqual(state.children, []);
+		assert.deepEqual(state.saves, []);
+		assert.match(String(messages.at(-1)), /description/i);
+	}
+});
+
+test("la description peut être vide pour chaque statut d'exception", () => {
+	for (const status of OPTIONAL_STATUSES) {
+		const { dialog, state } = openSuivi();
+		chooseStatus(dialog, status);
+
+		assert.equal(dialog.fields_dict.description.df.reqd, 0);
+
+		dialog.opts.primary_action({ status, description: "   " });
+
+		assert.equal(dialog.hidden, true, status);
+		assert.deepEqual(state.children, [{ statut: status, description: "" }]);
+		assert.deepEqual(state.saves, ["Save"]);
+		assert.deepEqual(messages, []);
+	}
+});
+
+test("revenir à un statut hors exception rend la description obligatoire", () => {
+	const { dialog } = openSuivi();
+	chooseStatus(dialog, "Variante");
+	assert.equal(dialog.fields_dict.description.df.reqd, 0);
+	assert.equal(dialog.fields_dict.variant_number.df.hidden, false);
+
+	chooseStatus(dialog, "En cours");
+	assert.equal(dialog.fields_dict.description.df.reqd, 1);
+	assert.equal(dialog.fields_dict.variant_number.df.hidden, true);
 });
