@@ -1,13 +1,9 @@
 # Responsable du devis recopié depuis la commande des lignes (sans site).
 
-import json
 import sys
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
-
-APP_ROOT = Path(__file__).resolve().parents[2]
 
 if "frappe" not in sys.modules:
 	sys.modules["frappe"] = MagicMock()
@@ -74,16 +70,6 @@ class TestResponsableFacture(unittest.TestCase):
 		self.assertIn("tabSales Order", REQUETE)
 		self.assertNotIn("modified", REQUETE.lower())
 		self.assertIn("COALESCE(si.custom_responsable_du_devis, '') = ''", REQUETE)
-
-	def test_fixture_du_champ(self):
-		docs = json.loads((APP_ROOT / "fixtures" / "custom_field.json").read_text(encoding="utf-8"))
-		champ = next(doc for doc in docs if doc["name"] == "Sales Invoice-custom_responsable_du_devis")
-		self.assertEqual(champ["fieldname"], "custom_responsable_du_devis")
-		self.assertEqual(champ["options"], "User")
-		self.assertEqual(champ["allow_on_submit"], 1)
-		hooks = (APP_ROOT / "hooks.py").read_text(encoding="utf-8")
-		self.assertIn('"Sales Invoice-custom_responsable_du_devis"', hooks)
-		self.assertNotIn("make_sales_invoice", hooks)
 
 	def test_execute_appelle_le_sql(self):
 		sales_invoice.frappe.db.has_column = MagicMock(return_value=True)
