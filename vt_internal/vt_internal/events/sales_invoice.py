@@ -45,6 +45,18 @@ def before_insert(doc, method=None):
 
 
 def validate(doc, method=None):
+    # Première commande des lignes qui a un responsable. Ne remplace pas une saisie.
+    if not (doc.custom_responsable_du_devis or "").strip():
+        for item in doc.items or []:
+            if not item.sales_order:
+                continue
+            responsable = frappe.db.get_value(
+                "Sales Order", item.sales_order, "custom_responsable_du_devis"
+            )
+            if (responsable or "").strip():
+                doc.custom_responsable_du_devis = responsable
+                break
+
     # --- depuis Server Script « Compte de produit » (Before Save) ---
     naming_series_for_company = {
         "Vision d'O": 'FV/VO-.FY.',
