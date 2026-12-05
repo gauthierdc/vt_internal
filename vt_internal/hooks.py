@@ -10,7 +10,10 @@ fixtures = [
 	{"dt": "Desktop Icon", "filters": [["name", "in", ["V&T", "Insights"]]]},
 	# Origine client. Ne pas élargir le filtre : un export reprendrait
 	# tous les Custom Fields du site.
-	{"dt": "Custom Field", "filters": [["name", "in", ["Customer-custom_origine"]]]},
+	{"dt": "Custom Field", "filters": [["name", "in", [
+		"Customer-custom_origine",
+		"Sales Invoice-custom_responsable_du_devis",
+	]]]},
 	# Libellé et visibilité de Quotation.utm_source uniquement.
 	# Pas de field_order ici : il dépend des champs custom du site et est
 	# réécrit par after_migrate (vt_internal.vt_internal.origine).

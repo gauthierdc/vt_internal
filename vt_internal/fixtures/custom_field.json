@@ -15,5 +15,23 @@
   "options": "UTM Source",
   "reqd": 0,
   "translatable": 0
+ },
+ {
+  "allow_on_submit": 1,
+  "doctype": "Custom Field",
+  "dt": "Sales Invoice",
+  "fetch_from": null,
+  "fieldname": "custom_responsable_du_devis",
+  "fieldtype": "Link",
+  "hidden": 0,
+  "insert_after": "customer",
+  "is_system_generated": 0,
+  "label": "Responsable du devis",
+  "module": "Verre et Transparence",
+  "name": "Sales Invoice-custom_responsable_du_devis",
+  "no_copy": 0,
+  "options": "User",
+  "reqd": 0,
+  "translatable": 0
  }
 ]
