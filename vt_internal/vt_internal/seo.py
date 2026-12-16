@@ -1,25 +1,24 @@
-"""noindex pour les fiches Builder déjà indexées par Google.
+"""noindex pour tout le site servi par cette application.
 
-Les URLs sous /pages/project/ (fiches chantier, souvent avec le nom du
-client) et /builder (l'éditeur) sont servies par ce site Frappe. On
-signale noindex, nofollow sur la réponse, sans changer qui peut les
-ouvrir.
+bureau.verretransparence.fr est l'ERP interne. Chaque réponse produite
+par l'app (pages, login, bureau, API, /builder_assets, PDF, etc.)
+porte X-Robots-Tag: noindex, nofollow. Les documents HTML reçoivent
+aussi la balise meta robots. Le corps des autres réponses n'est pas
+modifié : l'en-tête seul suffit pour un PDF ou une image, et il ne
+change rien pour un navigateur.
 
-L'en-tête X-Robots-Tag couvre le HTML et le reste (PDF, etc.). Une
-balise meta robots est ajoutée au HTML, là où les moteurs la lisent
-aussi. robots.txt ne doit pas interdire ces chemins : un Disallow
-empêche le robot de revoir la page, donc de prendre en compte le
-noindex, et l'URL déjà indexée reste dans les résultats.
+robots.txt ne doit pas contenir de Disallow. Interdire le crawl
+empêche Google de relire les URLs déjà indexées, donc de voir le
+noindex, et elles restent dans les résultats.
+
+Les fichiers sous /assets et /files sont servis par le proxy, avant
+l'application. Ce hook ne les voit pas.
 """
 
 import re
 
 ROBOTS_DIRECTIVES = "noindex, nofollow"
 _ROBOTS_META = f'<meta name="robots" content="{ROBOTS_DIRECTIVES}">'
-
-# Préfixe borné : /pages/projects (vitrine) ne matche pas /pages/project,
-# et /builder_assets ne matche pas /builder.
-_PREFIXES = ("/pages/project", "/builder")
 
 _HEAD_TAG = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
 _ROBOTS_META_TAG = re.compile(
@@ -28,27 +27,22 @@ _ROBOTS_META_TAG = re.compile(
 )
 
 
-def path_is_non_indexable(path):
-	"""True pour /pages/project, /pages/project/..., /builder et /builder/..."""
-	normalized = (path or "").split("?", 1)[0].split("#", 1)[0].casefold()
-	if not normalized.startswith("/"):
-		normalized = "/" + normalized
-	return any(normalized == prefix or normalized.startswith(prefix + "/") for prefix in _PREFIXES)
-
-
 def apply_noindex(response=None, request=None):
-	"""Hook after_request. Ne modifie pas le corps hors injection de la meta."""
-	if response is None or request is None or not hasattr(response, "headers"):
+	"""Hook after_request. Toutes les réponses de l'app, quel que soit le chemin.
+
+	`request` est passé par Frappe. Il n'est pas lu : login, bureau, API
+	et fichiers servis par l'app reçoivent le même en-tête.
+	"""
+	if response is None or not hasattr(response, "headers"):
 		return
-	if not path_is_non_indexable(getattr(request, "path", "") or ""):
-		return
+	_ = request
 
 	response.headers["X-Robots-Tag"] = ROBOTS_DIRECTIVES
 	_inject_robots_meta(response)
 
 
 def _inject_robots_meta(response):
-	"""Ajoute la meta robots dans le <head> HTML. Sans effet sur un PDF."""
+	"""Ajoute la meta robots dans le <head> HTML. Sans effet sur un PDF ou une image."""
 	if not _is_html_document(response):
 		return
 	try:
