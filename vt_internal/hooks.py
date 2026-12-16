@@ -458,7 +458,9 @@ override_whitelisted_methods = {
 # Request Events
 # ----------------
 # before_request = ["vt_internal.utils.before_request"]
-# after_request = ["vt_internal.utils.after_request"]
+# noindex, nofollow sur /pages/project/ et /builder. Pas de Disallow
+# robots.txt : il empêcherait Google de voir le noindex (pages déjà indexées).
+after_request = ["vt_internal.vt_internal.seo.apply_noindex"]
 # Job Events
 # ----------
 # before_job = ["vt_internal.utils.before_job"]
