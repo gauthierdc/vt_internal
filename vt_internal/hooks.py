@@ -202,9 +202,10 @@ after_migrate = [
 # ---------------
 # Override standard doctype classes
 
-# override_doctype_class = {
-# 	"ToDo": "custom_app.overrides.CustomToDo"
-# }
+override_doctype_class = {
+	# BE-12 : attestation sur l'honneur acceptée comme justificatif
+	"Expense Claim": "vt_internal.vt_internal.overrides.expense_claim.VTExpenseClaim",
+}
 
 # Document Events
 # ---------------
