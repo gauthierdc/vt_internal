@@ -16,6 +16,7 @@ const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 test("le clic ouvre le drawer et le popover Dokos n'est pas branché", () => {
 	assert.match(code, /cal_options\.eventClick\s*=/);
 	assert.match(code, /addEventPopup\s*=\s*function/);
+	assert.match(code, /add_hover_card\s*=\s*function/);
 	assert.match(code, /open_event_drawer/);
 	assert.equal(code.includes("stopImmediatePropagation"), false);
 	const popup = fs.readFileSync(new URL("./vt_event_popup.bundle.js", import.meta.url), "utf8");
@@ -23,6 +24,7 @@ test("le clic ouvre le drawer et le popover Dokos n'est pas branché", () => {
 	assert.equal(popup.includes('addEventListener("click"'), false);
 	assert.match(popup, /function openDrawer/);
 	assert.match(popup, /close_event_drawer/);
+	assert.match(popup, /dismissCalendarHoverCards/);
 });
 
 test("le source ne mute plus display et ne branche eventsSet qu'une fois", () => {
@@ -86,6 +88,7 @@ test("eventsSet ne boucle plus et le filtre ne passe que par vt-cal-hidden", asy
 	assert.deepEqual(opened, [{ name: "EV03627", title: "Chantier" }]);
 	assert.equal(typeof harness.cal.addEventPopup, "function");
 	harness.cal.addEventPopup({ el: { addEventListener() { throw new Error("popover branché"); } } });
+	harness.cal.add_hover_card({ el: { addEventListener() { throw new Error("carte au survol branchée"); } } });
 
 	harness.cal.cal_options.eventsSet(harness.fcEvents);
 	await new Promise((resolve) => setTimeout(resolve, 30));
