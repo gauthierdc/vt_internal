@@ -11,8 +11,10 @@ sur Expense Claim Type) est respecté. À supprimer si Dokos propose un
 réglage équivalent.
 
 Depuis hrms 3.15, ``validate_employee_scope`` refuse une note dont la société
-diffère de ``Employee.company``. Les autres sociétés du salarié sont dans
-``custom_companies`` (Table MultiSelect ``Employee Company``, champ ``company``).
+diffère de ``Employee.company``. Ce contrôle est désactivé pour le groupe :
+la société de la note est présentée comme celle de l'employé le temps de
+l'appel à hrms, puis rétablie. Le contrôle « You are not allowed to create
+or modify an Expense Claim for Employee » reste celui d'hrms.
 """
 
 import frappe
@@ -33,22 +35,19 @@ except ImportError:
 
 class VTExpenseClaim(ExpenseClaim):
 	def validate_employee_scope(self):
-		# Société listée dans custom_companies : on présente Employee.company
-		# le temps du contrôle hrms, puis on rétablit la société de la note.
-		companies = frappe.get_all(
-			"Employee Company",
-			filters={"parent": self.employee, "parenttype": "Employee"},
-			pluck="company",
-		)
-		if self.company and self.company in companies:
-			claim_company = self.company
-			self.company = frappe.db.get_value("Employee", self.employee, "company") or claim_company
-			try:
-				super().validate_employee_scope()
-			finally:
+		# Désactive seulement « Employee {0} does not belong to company: {1} ».
+		# flags.ignore_employee_scope ne convient pas : il saute le contrôle
+		# de droits, pas le contrôle de société.
+		claim_company = self.company
+		if self.employee and claim_company:
+			employee_company = frappe.db.get_value("Employee", self.employee, "company")
+			if employee_company and claim_company != employee_company:
+				self.company = employee_company
+		try:
+			super().validate_employee_scope()
+		finally:
+			if claim_company:
 				self.company = claim_company
-			return
-		super().validate_employee_scope()
 
 	def validate_expense_receipts(self):
 		# Msgid identiques à hrms 3.16.3 (et à develop) : la traduction

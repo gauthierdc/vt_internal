@@ -239,7 +239,7 @@ class _MismatchError(_ValidationError):
 	pass
 
 
-def _load_scope(custom_companies):
+def _load_scope():
 	frappe_mod = types.ModuleType("frappe")
 	frappe_mod.ValidationError = _ValidationError
 
@@ -251,16 +251,9 @@ def _load_scope(custom_companies):
 			return VS if fieldname == "company" else (VS, "solene@example.com")
 		return None
 
-	def get_all(doctype, filters=None, pluck=None, fields=None):
-		if doctype != "Employee Company":
-			return []
-		return list(custom_companies)
-
 	frappe_mod.throw = throw
 	frappe_mod._ = lambda message: message
-	frappe_mod.get_all = get_all
 	frappe_mod.db = types.SimpleNamespace(get_value=get_value)
-	frappe_mod.session = types.SimpleNamespace(user="solene@example.com")
 
 	claim_module = types.ModuleType("hrms.hr.doctype.expense_claim.expense_claim")
 
@@ -297,16 +290,9 @@ def _load_scope(custom_companies):
 				sys.modules[name] = previous_mod
 
 
-class TestExpenseClaimCustomCompanies(unittest.TestCase):
-	def test_company_listed_in_custom_companies_passes(self):
+class TestExpenseClaimCompanyScope(unittest.TestCase):
+	def test_claim_company_different_from_employee_company_passes(self):
 		# DE/07917 : Solène, société principale VS, note EDC SARL.
-		claim = _load_scope(["EDC SARL", "SFML"])
+		claim = _load_scope()
 		claim.validate_employee_scope()
-		self.assertEqual(claim.company, EDC)
-
-	def test_company_not_listed_is_rejected(self):
-		claim = _load_scope(["SFML"])
-		with self.assertRaises(_MismatchError) as caught:
-			claim.validate_employee_scope()
-		self.assertEqual(str(caught.exception), COMPANY_MISMATCH.format(EMPLOYEE, EDC))
 		self.assertEqual(claim.company, EDC)
