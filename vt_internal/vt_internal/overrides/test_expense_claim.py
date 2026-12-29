@@ -227,3 +227,72 @@ class TestExpenseClaimHook(unittest.TestCase):
 			'"Expense Claim": "vt_internal.vt_internal.overrides.expense_claim.VTExpenseClaim"',
 			hooks,
 		)
+
+
+COMPANY_MISMATCH = "Employee {0} does not belong to company: {1}"
+VS = "Vitrerie Stéphanoise"
+EDC = "EDC SARL"
+EMPLOYEE = "Solène Bresselle"
+
+
+class _MismatchError(_ValidationError):
+	pass
+
+
+def _load_scope():
+	frappe_mod = types.ModuleType("frappe")
+	frappe_mod.ValidationError = _ValidationError
+
+	def throw(msg, exc=None):
+		raise (exc or Exception)(msg)
+
+	def get_value(doctype, name, fieldname, *args, **kwargs):
+		if doctype == "Employee" and name == EMPLOYEE and fieldname in ("company", ["company", "user_id"]):
+			return VS if fieldname == "company" else (VS, "solene@example.com")
+		return None
+
+	frappe_mod.throw = throw
+	frappe_mod._ = lambda message: message
+	frappe_mod.db = types.SimpleNamespace(get_value=get_value)
+
+	claim_module = types.ModuleType("hrms.hr.doctype.expense_claim.expense_claim")
+
+	class ExpenseClaim:
+		def validate_employee_scope(self):
+			employee_company, _user_id = frappe_mod.db.get_value(
+				"Employee", self.employee, ["company", "user_id"]
+			)
+			if self.company != employee_company:
+				frappe_mod.throw(COMPANY_MISMATCH.format(self.employee, self.company), exc=_MismatchError)
+
+	claim_module.ExpenseClaim = ExpenseClaim
+	expense_module = types.ModuleType("hrms.hr.doctype.expense.expense")
+
+	previous = {"frappe": sys.modules.get("frappe")}
+	previous.update({name: sys.modules.get(name) for name in _HRMS_MODULES})
+	sys.modules["frappe"] = frappe_mod
+	sys.modules["hrms.hr.doctype.expense_claim.expense_claim"] = claim_module
+	sys.modules["hrms.hr.doctype.expense.expense"] = expense_module
+	try:
+		path = Path(__file__).with_name("expense_claim.py")
+		spec = importlib.util.spec_from_file_location("vt_expense_claim_scope_under_test", path)
+		module = importlib.util.module_from_spec(spec)
+		spec.loader.exec_module(module)
+		claim = module.VTExpenseClaim.__new__(module.VTExpenseClaim)
+		claim.employee = EMPLOYEE
+		claim.company = EDC
+		return claim
+	finally:
+		for name, previous_mod in previous.items():
+			if previous_mod is None:
+				sys.modules.pop(name, None)
+			else:
+				sys.modules[name] = previous_mod
+
+
+class TestExpenseClaimCompanyScope(unittest.TestCase):
+	def test_claim_company_different_from_employee_company_passes(self):
+		# DE/07917 : Solène, société principale VS, note EDC SARL.
+		claim = _load_scope()
+		claim.validate_employee_scope()
+		self.assertEqual(claim.company, EDC)
