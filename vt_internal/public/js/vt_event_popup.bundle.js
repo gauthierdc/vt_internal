@@ -5,7 +5,7 @@
 
 import { createApp, reactive } from "vue";
 import EventDrawer from "./planning/EventDrawer.vue";
-import { dismissEventPopovers } from "./event_calendar_employees.js";
+import { dismissCalendarHoverCards, dismissEventPopovers } from "./event_calendar_employees.js";
 import { attachVtEventNameHelpers, eventDocName } from "./event_doc_name.js";
 
 frappe.provide("frappe.vt");
@@ -13,7 +13,14 @@ attachVtEventNameHelpers(frappe.vt);
 
 const store = reactive({ eventId: null, title: "", nonce: 0, closeNonce: 0 });
 
+function dismissFloatingCards() {
+	if (typeof document === "undefined") return;
+	dismissEventPopovers(document);
+	dismissCalendarHoverCards(document);
+}
+
 function openDrawer(name, title) {
+	dismissFloatingCards();
 	store.eventId = eventDocName(name);
 	store.title = title || "";
 	store.nonce += 1;
@@ -21,7 +28,7 @@ function openDrawer(name, title) {
 
 function closeDrawer() {
 	store.closeNonce += 1;
-	if (typeof document !== "undefined") dismissEventPopovers(document);
+	dismissFloatingCards();
 }
 
 function mountDrawer() {

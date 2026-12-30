@@ -334,6 +334,46 @@ export function stackMobileTimeGrid(root, width, minHeight = 22) {
 	return changed;
 }
 
+/**
+ * Ferme la carte au survol Dokos (frappe.ui.hover_card, classe `.es-hover-card`,
+ * instance sur `$(.fc-event).data("es-hover-card")`) et retire le panneau.
+ * `jquery` est injectable pour les tests ; sinon le `$` global.
+ */
+export function dismissCalendarHoverCards(root, jquery) {
+	if (!root || typeof root.querySelectorAll !== "function") return 0;
+	const $fn = jquery || (typeof $ === "function" ? $ : null);
+	let closed = 0;
+	if ($fn) {
+		root.querySelectorAll(".fc-event").forEach((el) => {
+			let inst = null;
+			try {
+				inst = $fn(el).data("es-hover-card");
+			} catch (_e) {
+				inst = null;
+			}
+			if (inst && typeof inst.close === "function") {
+				try {
+					inst.close();
+					closed += 1;
+				} catch (_e) {
+					/* déjà fermée */
+				}
+			}
+		});
+	}
+	root.querySelectorAll(".es-hover-card, .calendar-hover-card").forEach((el) => {
+		if (typeof el.remove === "function") {
+			try {
+				el.remove();
+				closed += 1;
+			} catch (_e) {
+				/* nœud déjà retiré */
+			}
+		}
+	});
+	return closed;
+}
+
 export function dismissEventPopovers(root) {
 	if (!root || typeof root.querySelectorAll !== "function") return 0;
 	let nodes = [];
@@ -496,6 +536,7 @@ export function attachCalendarEmployeeHelpers(target) {
 	dest.finishCalendarEmployeeFetch = finishCalendarEmployeeFetch;
 	dest.stackTimeGridHarnesses = stackTimeGridHarnesses;
 	dest.stackMobileTimeGrid = stackMobileTimeGrid;
+	dest.dismissCalendarHoverCards = dismissCalendarHoverCards;
 	dest.dismissEventPopovers = dismissEventPopovers;
 	dest.EVENT_CALENDAR_PAGE_CLASS = EVENT_CALENDAR_PAGE_CLASS;
 	return dest;
